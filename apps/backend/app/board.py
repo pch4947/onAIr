@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
 from .auth import get_current_user
-from .music import TrackSearchInput, TrackSearchResult, search_youtube
+from .music import TrackSearchInput, TrackSearchResult, limit_searches, search_youtube
 from .station_runtime import ensure_runtimes
 from .board_stories import POSTS_KEY
 
@@ -186,13 +186,14 @@ def with_like_status(entry: dict, count: int, liked: bool) -> dict:
 
 
 @router.post("/tracks/search", response_model=TrackSearchResult,
-             responses={401: {"description": "Login required"},
+             responses={401: {"description": "Login required"}, 429: {"description": "Too many searches"},
                         503: {"description": "Search service unavailable"}, 504: {"description": "Search timed out"}})
 async def search_song_for_post(body: TrackSearchInput, request: Request, current_user: User):
     """게시판 글의 듣고 싶은 곡을 제목으로 찾는다. 글을 쓸 수 있는 사람(게스트 포함)이면 쓴다.
 
     방송과 상관없는 검색이라 방송 기록을 읽지 않는다. 응답은 다른 곡 검색과 같고, 고른 후보의 url을 songRequestUrl로 보낸다.
     """
+    limit_searches(request, current_user)
     return TrackSearchResult(candidates=await search_youtube(request.app.state.settings, body.query))
 
 
