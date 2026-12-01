@@ -249,6 +249,37 @@ class DjPickRedisTests(unittest.IsolatedAsyncioTestCase):
         await self.start('two')
         self.assertEqual(await self.redis.hget(self.prefix + ':track-plan', 'next'), 'req1', '신청곡이 먼저다')
 
+    async def test_requests_play_in_the_order_they_were_made(self):
+        """신청곡 둘을 연달아 넣었더니 두 번째 곡이 먼저 나갔다 (#390)."""
+        await self.enqueue('dj1', 'dj', suggest_id='sg_1', candidate=0)
+        await self.enqueue('req1', 'request')
+        self.assertEqual(await self.redis.hget(self.prefix + ':track-plan', 'next'), 'req1', '신청곡은 DJ 선곡을 밀어낸다')
+        await self.enqueue('req2', 'request')
+        await self.enqueue('req3', 'request')
+        self.assertEqual(await self.redis.hget(self.prefix + ':track-plan', 'next'), 'req1', '먼저 온 신청곡은 밀려나지 않는다')
+        self.assertEqual([p['track']['track_ref'] for p in await self.queued()], ['yt:dj1', 'yt:req1'])
+        played = []
+        for _ in range(4):
+            key = await self.redis.hget(self.prefix + ':track-plan', 'next')
+            if played:
+                await self.redis.hset(self.prefix + ':segment-states', played[-1], json.dumps({'state': 'PLAYED'}))
+            await self.start(key)
+            played.append(key)
+        self.assertEqual(played, ['req1', 'req2', 'req3', 'dj1'])
+        self.assertIsNone(await self.redis.hget(self.prefix + ':track-plan', 'next'))
+
+    async def test_requests_made_after_the_next_intro_also_keep_their_order(self):
+        await self.enqueue('dj1', 'dj', suggest_id='sg_1', candidate=0)
+        await self.redis.hset(self.prefix + ':track-plan', mapping={'frozen': 'dj1', 'next': 'dj1'})  # 소개 멘트가 제출됐다
+        await self.enqueue('req1', 'request')
+        await self.enqueue('req2', 'request')
+        self.assertEqual(await self.redis.hget(self.prefix + ':track-plan', 'next'), 'dj1', '소개한 곡은 그대로 나간다')
+        await self.start('dj1')
+        self.assertEqual(await self.redis.hget(self.prefix + ':track-plan', 'next'), 'req1')
+        await self.redis.hset(self.prefix + ':segment-states', 'dj1', json.dumps({'state': 'PLAYED'}))
+        await self.start('req1')
+        self.assertEqual(await self.redis.hget(self.prefix + ':track-plan', 'next'), 'req2')
+
     async def test_resolve_pick_reports_failure_on_the_engine_stream_once(self):
         music = SimpleNamespace(lock=asyncio.Lock(), enqueue=AsyncMock())
         state = SimpleNamespace(redis=self.redis, settings=SimpleNamespace(station_id=self.station), music=music)
