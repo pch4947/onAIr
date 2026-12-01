@@ -8,9 +8,13 @@ from fastapi import HTTPException
 
 
 # Check key types before writing: Redis scripts isolate commands but do not roll back errors.
+# ARGV[9] = '1'이면 마지막 곡이 나가는 동안(draining)에도 받는다 (DRAINING_KINDS)
 CREATE = """
 local station = redis.call('GET', KEYS[5])
-if station and cjson.decode(station).status ~= 'started' then return {-1, ''} end
+if station then
+  local status = cjson.decode(station).status
+  if status ~= 'started' and not (status == 'draining' and ARGV[9] == '1') then return {-1, ''} end
+end
 local expected = {'hash', 'hash', 'stream', 'list'}
 for i = 1, 4 do
   local kind = redis.call('TYPE', KEYS[i]).ok
@@ -39,6 +43,10 @@ TERMINAL_STATES = ('rejected', 'expired', 'played', 'failed', 'reflected', 'not_
 # request.arrived goes out as contract v2 (10.3, #157 step 3). The player chat box still sends the
 # v1 kind story, which the engine already reads as chat, so it is renamed on the wire only.
 WIRE_KINDS = {'story': 'chat'}
+# 엔진이 엔딩 곡 소개까지 내고 방을 내려놓으면 상태는 draining이 되지만, 곡은 3~4분 더 나간다.
+# 그동안 청취자끼리 나누는 채팅은 받는다 (#394). 엔진은 이미 떠나 읽지 않고(requested에 머문다),
+# 엔진 입력 스트림에 쌓인 것은 정리(cleaning) 때 지워진다. 사연·신청곡은 읽을 코너도 틀 곡도 없어 받지 않는다
+DRAINING_KINDS = ('story',)
 
 
 class IdempotencyConflict(ValueError):
@@ -70,7 +78,7 @@ class RequestStore:
             self.prefix + ':station',
             key, fingerprint, request_id, json.dumps(entry, ensure_ascii=False),
             'evt_' + uuid4().hex, self.station_id, str(time.time()),
-            json.dumps(arrived, ensure_ascii=False))
+            json.dumps(arrived, ensure_ascii=False), '1' if kind in DRAINING_KINDS else '0')
         if accepted == -1:
             raise HTTPException(409, 'Station is not accepting requests')
         if not accepted:
