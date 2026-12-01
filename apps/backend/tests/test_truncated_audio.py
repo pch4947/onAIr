@@ -81,6 +81,43 @@ class SubstituteChoiceTests(unittest.TestCase):
             candidate(THIRD, 'Queen - Bohemian Rhapsody (432Hz)', 360),
             candidate(FOURTH, 'Queen - Bohemian Rhapsody (Bass Boosted)', 360)), [])
 
+    def test_backing_tracks_are_not_the_song(self):
+        # 노래방·반주 음원 — 노래가 없다. 한글은 붙여 쓰기도 한다
+        for title, channel in [
+                ('[TJ노래방] Bohemian Rhapsody - Queen / TJ Karaoke', 'TJ KARAOKE'),
+                ('Queen - Bohemian Rhapsody [금영노래방]', '금영 노래방 공식'),
+                ('Queen - Bohemian Rhapsody MR반주곡', 'someone'),
+                ('Queen - Bohemian Rhapsody (Inst.)', 'someone'),
+                ('Queen - Bohemian Rhapsody (Instrumental)', 'someone'),
+                ('Queen - Bohemian Rhapsody 엠알', 'someone'),
+                ('Queen - Bohemian Rhapsody 가라오케', 'someone'),
+                ('Queen - Bohemian Rhapsody (Vocals Only)', 'someone'),
+                ('Queen - Bohemian Rhapsody 피아노커버', 'someone'),
+                ('Queen - Bohemian Rhapsody (Piano)', 'someone'),
+                ('Queen - Bohemian Rhapsody 여자키', 'someone'),
+                # 운영 서버에서 실제로 뽑혔던 일본어 표기 (2026-12-01)
+                ('Bohemian Rhapsody (カラオケ) (原曲歌手:Queen)', 'someone'),
+                ('Bohemian Rhapsody Originally Performed By Queen （オルゴール）', 'someone'),
+                ('Queen - Bohemian Rhapsody 歌ってみた', 'someone'),
+                ('Queen - Bohemian Rhapsody', 'カラオケ歌っちゃ王'),
+                # 제목이 해시태그 묶음이다
+                ('#Queen #Bohemian #Rhapsody #FreddieMercury', 'someone'),
+                # 제목에는 표시가 없고 채널이 노래방·반주 채널이다
+                ('Queen - Bohemian Rhapsody', 'Sing King Karaoke'),
+                ('Queen - Bohemian Rhapsody', '또또 노래방'),
+                ('Queen - Bohemian Rhapsody', 'MR 창고')]:
+            with self.subTest(title=title, channel=channel):
+                self.assertEqual(self.order(candidate(OTHER, title, 360, channel)), [])
+        # 표시가 없는 영상은 전처럼 고른다. 이름에 mr이 든 채널은 반주 채널이 아니다
+        self.assertEqual(self.order(candidate(OTHER, 'Queen - Bohemian Rhapsody (Audio)', 360, 'Mrs Music')), [OTHER])
+
+    def test_backing_track_request_is_replaced_by_a_backing_track(self):
+        # 신청한 것이 반주 음원이면 반주 음원끼리만 바꾼다
+        title = 'Queen - Bohemian Rhapsody (Instrumental)'
+        self.assertEqual(self.order(candidate(OTHER, 'Queen - Bohemian Rhapsody (Audio)', 360),
+                                    candidate(THIRD, 'Queen - Bohemian Rhapsody Instrumental audio', 360),
+                                    title=title), [THIRD])
+
     def test_upload_by_the_same_channel_comes_first(self):
         ids = [row.video_id for row in substitute_order([
             candidate(OTHER, 'Queen - Somebody To Love (Audio)', 310, 'someone'),
