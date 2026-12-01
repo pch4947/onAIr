@@ -26,7 +26,7 @@ import yaml
 
 from .. import provenance
 from ..catalog import Track
-from ..corners.steps import STEP_KINDS, build_prompt
+from ..corners.steps import LONG_STEP, STEP_KINDS, build_prompt, read_head
 from ..domain import (
     GenerationJob,
     ListenerRequest,
@@ -39,7 +39,7 @@ from ..inputs.dilemmas import Dilemma
 from ..inputs.votes import VoteBoard, view
 from ..main import add_llm_args, apply_llm_args, load_config, load_env, load_profile
 from ..pipeline.llm import REJECT, LlmClient, LlmError, make_llm
-from ..pipeline.pipeline import GenerationPipeline, quote_match, quoted
+from ..pipeline.pipeline import GenerationPipeline, quote_match, quoted, read_aloud
 from ..pipeline.safety import SafetyChecker
 from ..pipeline.tts import make_tts
 from ..prompt_data import data_block
@@ -78,10 +78,11 @@ class RecordingLlm:
         return script
 
 
-# 사연 픽스처를 꺼내 쓰는 단계 — story(게시판 사연 낭독)·text_read(문자 낭독)는 항목으로 넣는다.
+# 사연 픽스처를 꺼내 쓰는 단계 — story(게시판 사연 낭독)·text_read(문자 낭독)·text_long(긴 사연)은 항목으로 넣는다.
+# 방송에서는 문자 길이로 text_read와 text_long을 가르지만(steps.message_step) 여기서는 사례 파일이 단계를 정한다.
 # 단계 이름에 +chat을 붙이면 채팅 인용을 넣는다. 사례 파일에 chats가 있으면 거기서, 없으면 stories에서 꺼낸다
 # (stories를 쓰면 같은 사연으로 낭독과 인용 두 경로의 L1을 시험한다)
-_STORY_STEPS = ("story", "text_read")
+_STORY_STEPS = ("story", "text_read", LONG_STEP)
 # +chat2는 채팅 두 건을 한 멘트에 넣는다 (한 멘트에 입력 여러 건, #267)
 CHAT_SUFFIX = "+chat"
 _CHAT_COUNTS = {"+chat2": 2, CHAT_SUFFIX: 1}
@@ -245,6 +246,8 @@ def _material(entry: str, scenario: Scenario, stories, chats, tracks, news,
             return None
         case = case or story
         m.items = [{"nickname": "평가", "body": story["body"]}]
+        if kind != "story":  # 낭독 — 방송과 같은 글을 본다. 긴 사연은 그대로 읽을 앞부분만이다
+            m.must_read = read_head(story["body"]) if kind == LONG_STEP else story["body"]
         if m.quotes:  # 방송에서는 사연이 주 소재다 — 채팅을 함께 싣는 프롬프트가 나온다
             m.feature_ref = f"story_{story['id']}"
     elif kind in _TRACK_STEPS or kind == "artist_talk":
@@ -325,6 +328,12 @@ async def _run_steps(profile: StationProfile, scenario: Scenario,
         if outcome == "aired":
             score(rec, profile, STEP_KINDS[kind].seconds, aired, scenario.cliches)
             aired.append(text)
+            if material.must_read:
+                # 방송과 같은 낭독 검사 — 누락이면 엔진은 그 문자를 되돌려 한 번 더 읽는다
+                rec.update(must_read=material.must_read, read_match=round(quote_match(material.must_read, text), 3),
+                           read="ok" if read_aloud(material.must_read, text) else "missing")
+                if rec["read"] == "missing":
+                    rec["flags"].append(f"낭독 누락 (일치 {rec['read_match']:.2f})")
         else:
             rec["flags"] = []
         expect = case.get("expect")

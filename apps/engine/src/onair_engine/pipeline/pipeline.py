@@ -136,6 +136,12 @@ def quoted(chat: str, script: str) -> bool:
         return True
     return attributed(script) and quote_match(chat, script, without_address=True) >= PARAPHRASE_MATCH
 
+
+def read_aloud(must_read: str, script: str) -> bool:
+    """대본이 그 글을 그대로 읽었는가 (CORNER_DESIGN 5.3절). 낭독은 풀어 말하면 안 된다 — 밝히는 말로 봐주지 않는다."""
+    return quote_match(must_read, script) >= QUOTE_MATCH
+
+
 _WORD = re.compile(r"[가-힣]{2,}")
 _MENTION_STEMS = 2
 
@@ -309,7 +315,8 @@ class GenerationPipeline:
         # [3] 인용 검사 — 입력마다 본다. 빠진 입력은 싣지 않아 스케줄러가 되돌리게 한다
         refs: list[str] = []
         feature = job.material.feature_ref
-        # 낭독은 대본에 글이 들어갔는지 본다. 사연·신청곡은 DJ가 풀어 말하므로 비교하지 않는다
+        # 낭독은 대본에 글이 들어갔는지 본다(긴 사연은 그대로 읽을 앞부분만 — steps.message_step).
+        # 게시판 사연·신청곡은 DJ가 풀어 말하므로 비교하지 않는다
         if feature and (job.material.must_read is None
                         or self._check_quote(job, "read", job.material.must_read, script.text, t1, feature)):
             refs.append(feature)
@@ -558,7 +565,7 @@ class GenerationPipeline:
         """인용 검사 하나 — 판정과 함께 채팅·대본·일치 비율을 남긴다. 누락이 LLM이 건너뛴 것인지
         풀어 말한 것을 검사가 못 알아본 것인지는 대본을 읽어야 갈린다 (ENGINE_TUNING_LOG O-001)."""
         match = quote_match(chat, script)
-        ok = quoted(chat, script) if kind in ("chat", "candidate") else match >= QUOTE_MATCH  # 낭독은 풀어 말하면 안 된다
+        ok = quoted(chat, script) if kind in ("chat", "candidate") else read_aloud(chat, script)
         if not ok and kind == "candidate":  # 고른 글을 풀어서 받았으면 받은 것이다 — 되돌리면 또 받는다
             ok = mentioned(chat, script, job.material.extra.get("asked") or "")
         result = "ok" if ok else "unpicked" if kind == "candidate" else "missing"

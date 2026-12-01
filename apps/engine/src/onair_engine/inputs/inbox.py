@@ -1,4 +1,8 @@
-"""문자 받은편지함 — text_corner가 도착 순으로 꺼내 낭독한다 (CORNER_DESIGN 5.3절)."""
+"""문자 받은편지함 — text_corner가 도착 순으로 꺼내 낭독한다 (CORNER_DESIGN 5.3절).
+
+길이 상한(max_chars)을 넘는 글은 후보가 아니다. 긴 사연을 어떻게 읽을지는 여기서 정하지 않는다
+(corners/steps.py message_step).
+"""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -8,7 +12,7 @@ from .selector import readable_enough
 
 
 class MessageInbox:
-    def __init__(self, *, max_chars: int = 200, violates: Callable[[str], object] | None = None):
+    def __init__(self, *, max_chars: int = 1000, violates: Callable[[str], object] | None = None):
         self.max_chars = max_chars
         self._violates = violates  # L2 검사 — 걸리면 사유, 아니면 None
         self.items: list[ListenerRequest] = []

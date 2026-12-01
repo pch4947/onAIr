@@ -348,6 +348,7 @@ python -m onair_engine.eval --persona config/personas/dodo.yaml --llm claude --j
 ```
 
 - 채팅 인용만 볼 때는 `--cases config/eval_cases_chat.yaml`을 씁니다. 짧은 채팅 20개(주제에 맞는 말, 주제 밖의 말, DJ에게 묻는 말, 주제를 묻는 말, 짧은 반응, 읽으면 안 되는 요청)를 오늘의 이야기와 곡 소개에 번갈아 넣고, 리포트에 채팅 유형 × 단계별 인용 누락 표와 누락된 대본을 붙입니다. 채팅 인용 프롬프트(`corners/steps.py`의 `QUOTE_RULE`)나 인용 검사(`pipeline.quoted`)를 고칠 때 먼저 돌립니다.
+- 긴 사연(200자 초과)을 읽는 멘트는 `--cases config/eval_cases_long.yaml`로 봅니다. 쓰는 꼴이 다른 사연 10건(마침표 없이 이어 쓴 글, 문단을 나눈 글, 지시가 섞인 글 등)을 넣고, 앞부분을 그대로 읽었는지를 방송과 같은 검사로 봅니다 — `results.jsonl`의 `read`(ok·missing)와 `read_match`, 누락이면 경고 `낭독 누락`. 간추린 말이 사연의 뜻을 지켰는지는 대본을 직접 읽어야 합니다(#401).
 - 한 멘트에 입력 여러 건을 싣는 멘트는 `--cases config/eval_cases_multi.yaml`로 봅니다. 단계 이름 뒤의 `+chat2`는 채팅 두 건을, `story+chat`은 사연과 채팅 한 건을 한 멘트에 넣습니다. 두 건을 넣은 멘트는 한 건이라도 빠지면 누락으로 세고, 건마다의 판정은 `results.jsonl`의 `quotes`에 있습니다. 이 멘트들은 엔진이 계약 v2로 보낼 때만 방송에 나옵니다(#267).
 - 결과: `var/eval/<시각>/report.md` (요약표, 코너별 발화 시간, 경고 붙은 멘트, 전체 대본), `results.jsonl` (멘트 단위 원자료), `run.json` (재현 정보 — 커밋, LLM, 사례 파일), `worktree.diff` (커밋하지 않은 변경이 있을 때)
 - 프롬프트를 고치기 전·후의 결과는 `onair-pairwise`로 견줍니다 (아래 "튜닝 도구")

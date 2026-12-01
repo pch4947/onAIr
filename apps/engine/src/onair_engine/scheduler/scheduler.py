@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from ..corners.run import CornerRun, MaterialSources, PlannedStep, Thread
-from ..corners.steps import BLOCK_STEP, STEP_KINDS
+from ..corners.steps import BLOCK_STEP, STEP_KINDS, message_step
 from ..domain import (
     ABOUT_SELF,
     QUOTE_LEVEL,
@@ -906,8 +906,8 @@ class Scheduler:
             feature = self._song_requests.pop(material.track.get("request_id"), None)
         elif step.items in ("message", "board_story"):
             feature = planned.items[0]["request"]
-            if step.items == "message":
-                material.must_read = feature.body
+            if step.items == "message":  # 긴 사연은 앞부분만 읽고 간추리는 단계로 바꾼다 (5.3절, #401)
+                step_kind, material.must_read = message_step(feature.body, self.chat_rules.message_whole_chars)
         if feature is not None:
             material.feature_ref = feature.request_id
         if step.kind == "opening_greeting" and self.config.first_song:

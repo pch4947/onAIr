@@ -37,7 +37,7 @@ corners:
     steps:
       - kind: glue
         glue: call
-      - kind: text_read          # 문자 낭독 + 짧은 리액션
+      - kind: text_read          # 문자 낭독 + 짧은 리액션. 긴 사연은 편성 관리자가 text_long으로 바꾼다 (5.3절)
         items: message
         repeat: text_count
       - kind: glue
