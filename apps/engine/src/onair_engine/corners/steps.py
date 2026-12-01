@@ -153,6 +153,13 @@ ASK_RULE = (f"이번에는 {ASK_MARKER}, 청취자에게 가벼운 질문을 하
             "DJ의 말투로 한 문장에 담는다 — 이 지시문의 글귀를 그대로 옮기지 않는다. 그 뒤에 곡을 소개하며 "
             "멘트를 끝낸다. 질문과 안내는 위의 문장 수 제한에 넣지 않는다.")
 ASK_AFTER_QUOTE_RULE = "채팅 인용을 먼저 마치고 그 뒤에 묻는다."
+# 곡에 대한 질문 (#407) — 곡 구간에서는 그 곡 얘기만 한다. 답은 곡이 끝난 뒤 곡 마무리가 받는다 (7.7.3절).
+# 주제 질문(ASK_RULE)과 번갈아 쓴다. 곡을 아직 듣지 않은 청취자가 곡을 들으며 답할 수 있는 것을 묻게 한다
+ASK_SONG_RULE = (f"이번에는 {ASK_MARKER}, 청취자에게 이 곡을 두고 가벼운 질문을 하나 던진다. 곡을 들으며 답할 수 있는 것을 "
+                 "묻는다 — 이 곡을 들으면 떠오르는 장면이나 기억, 이 곡이 어울리는 때 같은 것이다. 오늘의 주제를 묻지 않는다. "
+                 "길게 쓰지 않아도 답할 수 있는 질문으로 하고, 질문 문장은 물음표로 끝낸다. 이어서, 곡을 듣는 동안 답을 채팅으로 "
+                 "보내 달라는 것과 곡이 끝나면 읽겠다는 것을 DJ의 말투로 한 문장에 담는다 — 이 지시문의 글귀를 그대로 "
+                 "옮기지 않는다. 그 뒤에 곡을 소개하며 멘트를 끝낸다. 질문과 안내는 위의 문장 수 제한에 넣지 않는다.")
 ASK_NEW_RULE = "아래 이미 던진 질문과 겹치지 않는 것을 묻는다."
 # 되짚지 않고 답부터 말하면 불쑥 시작한 것처럼 들린다("손끝이 먼저 따뜻해지는 편이에요.") — 첫 문장을 정해 준다
 ASKED_RULE = ("곡이 나가기 전에 DJ는 아래 질문을 청취자에게 던지고, 곡이 끝나면 답을 읽겠다고 했다. "
@@ -220,6 +227,19 @@ SOFT_QUESTION_RULE = ("청취자의 대답을 기다리는 질문은 하지 않�
 # 이야기 덩어리 — 곡 사이 말을 한 번에 쓴다. 문단 하나가 세그먼트 하나로 합성된다 (pipeline._write_block)
 BLOCK_STEP = "talk_block"
 BLOCK_MARKER = "이야기 한 덩어리"
+# 곡 구간 (2026-12-01 결정, #407, CORNER_DESIGN 7.7.3절) — 곡이 끝나면 곡 마무리가 그 곡 얘기와 그 곡 동안 온 채팅만 다룬다.
+# 주제 이야기는 그 뒤에 따로 잇는다. 예전에는 곡 뒤 첫 멘트 하나가 곡 알림·반응·주제 이야기를 이어서 했다
+SONG_BACK = "song_back"  # 단계 유형이자 코너 이름
+SONG_BACK_MARKER = "방금 나간 곡 이야기"
+ASK_SONG, ASK_TOPIC = "song", "topic"  # 곡 앞 질문의 갈래 — 곡에 대한 질문은 곡 마무리가, 주제 질문은 주제 이야기가 받는다
+SONG_BACK_ANNOUNCE_RULE = ("첫 문장은 방금 나간 곡이 무엇이었는지 알려 주는 말이다 — 아래 방금 나간 곡의 제목과 가수를 넣어 "
+                           "DJ의 말투로 짧게 말한다. 곡을 알려 주는 문장은 위의 문장 수 제한에 넣지 않는다.")
+SONG_BACK_CHAT_RULE = "청취자의 채팅이나 반응을 받을 것이 있으면 곡을 알려 준 바로 다음에 받고, 그 뒤에 곡 이야기를 한다."
+# 말끝 예시와 느낌을 나타내는 낱말의 예는 넣지 않는다 — 넣으면 곡마다 그 말이 나온다 (T-007)
+SONG_TALK_RULE = ("이 곡을 듣고 떠오른 것을 한두 문장으로 말한다 — 곡의 분위기, 이 곡이 어울리는 시간이나 장면 같은 것이다. "
+                  "수상·발매 시기·일화처럼 확인할 수 없는 사실은 말하지 않고, 가사를 옮겨 읽지 않는다. "
+                  "이 멘트에서는 이 곡 이야기만 한다 — 오늘의 주제나 다른 이야기로 넘어가지 않고, 다음 순서를 예고하지 않는다. "
+                  "새로 인사하거나 돌아왔다고 말하지 않고, 청취자에게 질문하지 않는다.")
 # 엔딩 곡 뒤에는 멘트가 없다 — 물어도, 채팅을 청해도 받을 자리가 없다. 엔딩 곡을 소개하며 감상을 채팅으로 보내 달라고
 # 했다 (2026-12-01 청취, #392). 앞에 나간 곡 소개의 "곡 듣는 동안 채팅으로 보내 주세요"가 직전 멘트 맥락에 남아 있어 따라 한다
 # 묻기로 한 곡 소개(ASK_RULE)가 아니면 묻지 않는다 — 엔진은 그 질문을 모르므로 곡 뒤에 답을 받는 멘트가 없다 (#392)
@@ -505,15 +525,28 @@ def _music_intro(m: Material) -> str:
             text += " 아래 고른 까닭을 참고해 왜 골랐는지 한마디 곁들인다. 까닭에 없는 사실을 지어내지 않는다."
             blocks += "\n" + data_block(PICK_WHY, why)
     if m.extra.get("ask"):  # 곡 앞에서 묻고 곡 뒤에 답을 받는다 (7.7.2절)
-        text += f" {ASK_RULE}"
+        song = m.extra.get("ask_kind") == ASK_SONG  # 그 곡에 대한 질문 — 곡 마무리가 답을 받는다 (7.7.3절)
+        text += f" {ASK_SONG_RULE if song else ASK_RULE}"
         if m.quotes:
             text += f" {ASK_AFTER_QUOTE_RULE}"
-        if m.topic:
+        if m.topic and not song:
             blocks += "\n" + data_block(TOPIC, m.topic)
         if before := m.extra.get("asked_before"):
             text += f" {ASK_NEW_RULE}"
             blocks += "\n" + data_block(ASKED_BEFORE, "\n".join(f"- {q}" for q in before))
     return text + "\n" + blocks
+
+
+def _song_back(m: Material) -> str:
+    """곡 마무리 — 방금 나간 곡을 알리고, 그 곡 동안 온 채팅을 받고, 그 곡 얘기를 한다. 주제로 넘어가지 않는다."""
+    track = m.extra.get("after_song") or m.track
+    assert track is not None
+    text = f"곡이 끝난 자리에서 {SONG_BACK_MARKER}를 하는 멘트를 3문장 이내로 작성하라."
+    if announces_song(m):  # 곡에 대한 질문으로 돌아오는 멘트는 답부터 받는다 — 곡 알림까지 붙으면 첫머리가 길다
+        text += f" {SONG_BACK_ANNOUNCE_RULE}"
+        if m.quotes or m.mood:
+            text += f" {SONG_BACK_CHAT_RULE}"
+    return f"{text} {SONG_TALK_RULE}\n" + data_block(PREV_TRACK, track_line(track))
 
 
 def _story(m: Material) -> str:
@@ -672,6 +705,7 @@ STEP_KINDS: dict[str, StepKind] = {
     BLOCK_STEP: StepKind(BLOCK_MARKER, _talk_block, (8, 25)),
     "artist_talk": StepKind("아티스트나 장르", _artist_talk, (10, 30), quotable=True),
     "music_intro": StepKind("다음 곡을 소개", _music_intro, (10, 25), quotable=True),
+    SONG_BACK: StepKind(SONG_BACK_MARKER, _song_back, (10, 35), quotable=True),
     "story": StepKind("사연을 읽고", _story, (20, 60), quotable=True),
     "text_read": StepKind("짧은 문자를", _text_read, (8, 25)),
     "game_ask": StepKind("투표를 권하는", _game_ask, (10, 30)),
