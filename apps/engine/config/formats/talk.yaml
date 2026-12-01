@@ -72,3 +72,13 @@ corners:
       - kind: glue
         glue: close
     contract: {vote: solicit, chat: quote}
+
+  # 곡 구간의 끝 — 방금 나간 곡을 알리고, 그 곡 동안 온 채팅을 받고, 그 곡 얘기를 한다 (CORNER_DESIGN 7.7.3절, #407).
+  # 클락의 순환에는 넣지 않는다. chat_rules.song_segments가 켜져 있으면 곡이 끝날 때마다 편성 관리자가 끼워 넣는다 —
+  # 곡 뒤의 차례가 무엇이든(본 코너, 문자 소개) 이 코너가 먼저 온다
+  song_back:
+    title: 방금 들은 곡
+    budget_sec: [10, 45]
+    steps:
+      - kind: song_back
+    contract: {chat: quote}

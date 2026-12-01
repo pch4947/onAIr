@@ -43,8 +43,12 @@ def short_talk(engine: StationEngine) -> StationEngine:
 
 
 def _engine(tmp_path, dummy_tracks: bool = True, block: bool = False, tone: bool = False,
-            **config) -> tuple[StationEngine, Capture]:
-    """tone — 채팅 성격 판정을 켠다. 꺼 두면 채팅이 판정을 기다리지 않고 바로 인용 후보가 된다."""
+            segments: bool = False, **config) -> tuple[StationEngine, Capture]:
+    """tone — 채팅 성격 판정을 켠다. 꺼 두면 채팅이 판정을 기다리지 않고 바로 인용 후보가 된다.
+
+    segments — 방송을 곡 구간과 이야기 구간으로 나눈다(운영 설정은 켜져 있다, #407). 꺼 두면 그 전의 흐름이다 —
+    곡 뒤 첫 이야기 멘트가 곡 알림·반응·주제 이야기를 함께 한다. 구간 흐름은 test_song_segments가 본다.
+    """
     cfg = StationConfig(station_id="st_test", profile=PROFILE,
                         broadcast_minutes=config.pop("broadcast_minutes", 30), **config)
     settings = EngineSettings(audio_dir=tmp_path / "audio", sqlite_path=tmp_path / "metrics.sqlite",
@@ -54,6 +58,7 @@ def _engine(tmp_path, dummy_tracks: bool = True, block: bool = False, tone: bool
     engine = StationEngine(cfg, settings, transport)
     if not tone:
         engine.scheduler.tone_judge = None
+    engine.scheduler.chat_rules = engine.scheduler.chat_rules.model_copy(update={"song_segments": segments})
     return (engine if block else short_talk(engine)), transport
 
 

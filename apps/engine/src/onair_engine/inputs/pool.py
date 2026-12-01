@@ -39,6 +39,11 @@ def is_mood(req: ListenerRequest) -> bool:
     return req.stale or req.about == ABOUT_SONG or req.rule in _MOOD_RULES
 
 
+def song_quote(req: ListenerRequest) -> bool:
+    """곡 마무리에서 한 건씩 받을 수 있는 곡 감상 — 글에 내용이 있다 ('ㅋㅋ 좋다' 같은 짧은 감탄이 아니다)."""
+    return req.about == ABOUT_SONG and req.rule != "short_reaction"
+
+
 class QuotePool:
     def __init__(self, *, reaction_window_sec: float, standalone_window_sec: float,
                  track_end: Callable[[str | None], float | None], mood_window_sec: float = 300.0):
@@ -73,18 +78,27 @@ class QuotePool:
                 return req
         return None
 
-    def quotable(self) -> list[ListenerRequest]:
-        """한 건씩 인용할 수 있는 채팅. 성격 판정을 기다리는 채팅은 아직 후보가 아니다 (inputs/chat_tone.py)."""
-        return [req for req in self.items if not is_mood(req) and req.tone != TONE_PENDING]
+    def quotable(self, song: bool = False) -> list[ListenerRequest]:
+        """한 건씩 인용할 수 있는 채팅. 성격 판정을 기다리는 채팅은 아직 후보가 아니다 (inputs/chat_tone.py).
 
-    def reactions(self) -> list[ListenerRequest]:
-        """분위기로만 전하는 반응."""
-        return [req for req in self.items if is_mood(req) and req.tone != TONE_PENDING]
+        song이면 곡 감상도 한 건씩 받는다 — 곡 마무리는 그 곡 얘기만 하는 자리라 무엇에 대한 말인지 분명하다
+        (CORNER_DESIGN 7.7.3절). 내용 없는 짧은 감탄은 그때도 분위기로 전한다.
+        """
+        return [req for req in self.items if req.tone != TONE_PENDING
+                and (not is_mood(req) or (song and song_quote(req)))]
 
-    def answerable(self, since: float) -> list[ListenerRequest]:
-        """DJ가 질문을 던진 뒤에 온 글 — 답 후보. 답은 질문에 기대는 글이라 분위기로만 전할 글도 넣는다. 곡 감상은 뺀다."""
+    def reactions(self, only_song: bool = False) -> list[ListenerRequest]:
+        """분위기로만 전하는 반응. only_song이면 곡 감상만."""
+        return [req for req in self.items if is_mood(req) and req.tone != TONE_PENDING
+                and (not only_song or req.about == ABOUT_SONG)]
+
+    def answerable(self, since: float, song: bool = False) -> list[ListenerRequest]:
+        """DJ가 질문을 던진 뒤에 온 글 — 답 후보. 답은 질문에 기대는 글이라 분위기로만 전할 글도 넣는다.
+
+        주제 질문이면 곡 감상은 뺀다. 곡에 대한 질문(song)이면 곡 감상이 곧 답이다.
+        """
         return [req for req in self.items
-                if req.received_at >= since and req.tone != TONE_PENDING and req.about != ABOUT_SONG]
+                if req.received_at >= since and req.tone != TONE_PENDING and (song or req.about != ABOUT_SONG)]
 
     def drop_moods(self) -> list[ListenerRequest]:
         """곡 뒤 첫 멘트가 지나갔다 — 그 자리를 놓친 반응은 받지 않는다. 뺀 글을 돌려준다."""
