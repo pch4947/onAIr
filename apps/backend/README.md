@@ -71,6 +71,9 @@ Lavalink(OAuth + remoteCipher) 다운로드 → MP3 변환 → 기존 Redis 큐 
   - 채널 이름에서 `VEVO`, `- Topic`, `Official`을 뗍니다 (`NickDrakeVEVO` → `Nick Drake`).
   - 예: `Nick Drake - Pink Moon (Official Music Video)` / `NickDrakeVEVO` → 제목 `Pink Moon`, 가수 `Nick Drake`.
   - 곡 검색 결과(`POST .../tracks/search`)는 고를 때 구별할 수 있게 영상 제목 그대로 보여 줍니다.
+  - 곡 검색은 세 곳에 있고 응답이 같습니다: 방송 중 신청곡(`POST /api/stations/{id}/tracks/search`, 로그인),
+    방송 만들기의 첫 노래(`POST /api/tracks/search`, 게스트 제외), 게시판 글의 듣고 싶은 곡(`POST /api/board/tracks/search`, 게스트 포함).
+    게시판 글은 고른 후보의 `url`을 `songRequestUrl`로 저장합니다. 검색에는 호출 수 제한이 없습니다.
 
 ### PowerShell 호출
 

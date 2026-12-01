@@ -18,8 +18,8 @@ export function firstSongUrl(value: FirstSongValue): string | null {
 }
 
 /** 적어 둔 내용이 있는데 보낼 곡이 정해지지 않았으면 그 이유. */
-export function firstSongError(value: FirstSongValue): string | null {
+export function firstSongError(value: FirstSongValue, pickMessage = '검색한 뒤 첫 노래로 쓸 영상을 골라주세요'): string | null {
   const text = value.text.trim()
   if (!text || firstSongUrl(value)) return null
-  return LOOKS_LIKE_LINK.test(text) ? '올바른 유튜브 영상 링크를 입력해주세요' : '검색한 뒤 첫 노래로 쓸 영상을 골라주세요'
+  return LOOKS_LIKE_LINK.test(text) ? '올바른 유튜브 영상 링크를 입력해주세요' : pickMessage
 }
