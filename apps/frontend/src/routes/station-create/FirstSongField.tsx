@@ -1,4 +1,5 @@
 // 방송 만들기의 첫 노래 입력 — 링크를 붙이거나, 신청곡 창처럼 검색해서 고른다 (#346)
+// 게시판 글쓰기의 듣고 싶은 곡도 이 칸을 쓴다 — 문구와 검색 함수만 바꿔 넘긴다
 
 import { useEffect, useRef, useState } from 'react'
 import { normalizeYoutubeLink } from '@/routes/listen/trackClient'
@@ -21,9 +22,26 @@ interface FirstSongFieldProps {
   value: FirstSongValue
   onChange: (value: FirstSongValue) => void
   error?: string
+  // 아래는 다른 화면에서 쓸 때만 넘긴다. 넘기지 않으면 방송 만들기의 첫 노래 칸이다
+  id?: string
+  label?: string
+  legend?: string
+  hint?: (selected: boolean) => string
+  search?: (query: string, signal?: AbortSignal) => Promise<TrackCandidate[]>
 }
 
-export function FirstSongField({ value, onChange, error }: FirstSongFieldProps) {
+const firstSongHint = (selected: boolean) => (selected
+  ? '방송이 시작되면 고른 곡이 먼저 나오고, DJ가 오프닝에서 소개해요.'
+  : '방송이 시작되면 이 곡이 먼저 나오고, DJ가 오프닝에서 소개해요. 10분 이하 영상만 쓸 수 있어요.')
+
+export function FirstSongField({
+  value, onChange, error,
+  id = 'first-song',
+  label = '첫 노래 (선택, YouTube 링크 또는 검색어)',
+  legend = '검색 결과 · 첫 노래로 쓸 영상을 골라주세요',
+  hint = firstSongHint,
+  search = searchFirstSong,
+}: FirstSongFieldProps) {
   const [candidates, setCandidates] = useState<TrackCandidate[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [notice, setNotice] = useState('')
@@ -57,7 +75,7 @@ export function FirstSongField({ value, onChange, error }: FirstSongFieldProps) 
     setSearching(true)
     onChange({ text: value.text, selected: null })
     try {
-      const found = await searchFirstSong(query, controller.signal)
+      const found = await search(query, controller.signal)
       if (current === version.current) setCandidates(found)
     } catch {
       if (current === version.current) setNotice('검색하지 못했어요. 잠시 후 다시 검색하거나 링크를 붙여 넣어주세요.')
@@ -70,10 +88,10 @@ export function FirstSongField({ value, onChange, error }: FirstSongFieldProps) 
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <label htmlFor="first-song" className={fieldLabelClass}>첫 노래 (선택, YouTube 링크 또는 검색어)</label>
+      <label htmlFor={id} className={fieldLabelClass}>{label}</label>
       <div className="flex gap-2">
         <input
-          id="first-song"
+          id={id}
           type="text"
           maxLength={2048}
           value={value.text}
@@ -107,7 +125,7 @@ export function FirstSongField({ value, onChange, error }: FirstSongFieldProps) 
       {candidates && candidates.length > 0 && (
         // fieldset은 기본 최소 너비가 내용 폭이라, min-w-0이 없으면 긴 제목이 창 밖으로 밀어낸다
         <fieldset className="flex min-w-0 flex-col gap-2">
-          <legend className="mb-2 text-xs text-text-muted">검색 결과 · 첫 노래로 쓸 영상을 골라주세요</legend>
+          <legend className="mb-2 text-xs text-text-muted">{legend}</legend>
           {candidates.map((item) => {
             const checked = value.selected?.video_id === item.video_id
             return (
@@ -131,7 +149,7 @@ export function FirstSongField({ value, onChange, error }: FirstSongFieldProps) 
                   </span>
                   <input
                     type="radio"
-                    name="first-song-candidate"
+                    name={`${id}-candidate`}
                     aria-label={item.title}
                     checked={checked}
                     onChange={() => onChange({ text: value.text, selected: item })}
@@ -152,9 +170,7 @@ export function FirstSongField({ value, onChange, error }: FirstSongFieldProps) 
       )}
 
       <span role={message ? 'alert' : undefined} className={message ? 'block text-xs text-danger' : 'block text-xs text-text-muted'}>
-        {message || (value.selected
-          ? '방송이 시작되면 고른 곡이 먼저 나오고, DJ가 오프닝에서 소개해요.'
-          : '방송이 시작되면 이 곡이 먼저 나오고, DJ가 오프닝에서 소개해요. 10분 이하 영상만 쓸 수 있어요.')}
+        {message || hint(Boolean(value.selected))}
       </span>
     </div>
   )

@@ -95,6 +95,40 @@ class SearchApiTests(unittest.IsolatedAsyncioTestCase):
             app.dependency_overrides.clear()
             self.assertEqual((await client.post(path, json={'query': 'song'})).status_code, 401)
 
+    async def test_anyone_who_can_post_searches_a_song_for_a_board_post(self):
+        """게시판 글의 듣고 싶은 곡 검색: 방송 기록을 읽지 않고, 게스트도 쓴다(게스트도 글을 쓴다)."""
+        app = create_app(Settings('127.0.0.1', 3000, lavalink_password='internal-test'))
+        app.state.redis = SimpleNamespace(get=AsyncMock(side_effect=AssertionError('no station is read')))
+        path = '/api/board/tracks/search'
+        upstream = AsyncMock()
+        upstream.__aenter__.return_value = upstream
+        upstream.get.return_value = httpx.Response(200, json={'loadType': 'search', 'data': [track(), track(isStream=True)]})
+        who = None
+        app.dependency_overrides[get_current_user] = lambda: who
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
+            with patch('app.music.httpx.AsyncClient', return_value=upstream):
+                for kind in ('guest', 'member', 'admin'):
+                    with self.subTest(kind=kind):
+                        who = {'id': 'writer', 'kind': kind}
+                        response = await client.post(path, json={'query': '  가수 노래  '})
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual([c['url'] for c in response.json()['candidates']],
+                                         ['https://www.youtube.com/watch?v=abcdefghijk'])
+                        self.assertEqual(upstream.get.call_args.kwargs['params'], {'identifier': 'ytsearch:가수 노래'})
+                        self.assertEqual(upstream.get.call_args.kwargs['headers'], {'Authorization': 'internal-test'})
+                for query in (' ', 'x' * 121):
+                    self.assertEqual((await client.post(path, json={'query': query})).status_code, 422)
+                upstream.get.side_effect = httpx.ReadTimeout('private')
+                self.assertEqual((await client.post(path, json={'query': 'song'})).status_code, 504)
+            app.dependency_overrides.clear()
+            self.assertEqual((await client.post(path, json={'query': 'song'})).status_code, 401)
+
+    async def test_board_song_search_is_unavailable_without_the_search_service(self):
+        app = create_app(Settings('127.0.0.1', 3000))
+        app.dependency_overrides[get_current_user] = lambda: {'id': 'writer', 'kind': 'guest'}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
+            self.assertEqual((await client.post('/api/board/tracks/search', json={'query': 'song'})).status_code, 503)
+
     async def test_search_before_a_broadcast_is_unavailable_without_the_search_service(self):
         app = create_app(Settings('127.0.0.1', 3000))
         app.dependency_overrides[get_current_user] = lambda: {'id': 'host', 'kind': 'member'}

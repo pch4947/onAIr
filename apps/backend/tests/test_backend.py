@@ -109,7 +109,7 @@ class BackendTests(unittest.TestCase):
                           "/api/board/posts/{post_id}/comments/{comment_id}",
                           "/api/board/posts/{post_id}/like",
                           "/api/board/comments/{comment_id}/like", "/api/board/posts/mine",
-                          "/api/board/posts/liked", "/api/stations/{station_id}/replays",
+                          "/api/board/posts/liked", "/api/board/tracks/search", "/api/stations/{station_id}/replays",
                           "/api/stations/{station_id}/replays/mine", "/api/replays/mine", "/api/replays/bookmarked",
                           "/api/replays/{session_id}/bookmark", "/hls/{station_id}/vod/{session_id}/{filename}",
                           "/api/replays/{session_id}", "/api/stations/{station_id}/presence",
