@@ -46,6 +46,9 @@ class ChatRules(BaseModel):
     quote_rotation: bool = False
     quote_forms: list[str] = Field(default_factory=lambda: ["~라고 하신 분"], min_length=1)
     ask_forms: list[str] = Field(default_factory=lambda: ["~냐고 물어보신 분"], min_length=1)
+    # 채팅을 받는 멘트 이만큼에 한 번은 닉네임을 부르며 받는다 (#399). 0이면 부르지 않는다
+    quote_name_every: int = Field(default=0, ge=0)
+    name_forms: list[str] = Field(default_factory=lambda: ["○○ 님이 ~라고"], min_length=1)
     callbacks: bool = True  # 방송 도중에 앞서 나온 청취자 이야기를 다시 꺼낸다. 엔딩 돌아보기는 이 값과 상관없다
     callback_gap_sec: float = Field(default=600.0, ge=0)
     tone_judge: bool = False  # 채팅이 들어올 때 불만·농담인지 LLM에 묻는다 (inputs/chat_tone.py)

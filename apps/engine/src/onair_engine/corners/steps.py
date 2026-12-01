@@ -47,6 +47,32 @@ _QUOTE_RULE = ("아래 청취자 채팅을 짧게 인용하고 한 문장으로 
                "질문을 옮길 때는 무엇을 두고 묻는지(음식이나 곡의 이름)를 빼지 않는다. "
                "문장 끝은 DJ의 말투로 맺는다. 닉네임이나 아이디는 말하지 않는다.")
 QUOTE_RULE = _QUOTE_RULE.format(said=SAID_FORM, asked=ASKED_FORM)
+# 닉네임을 부르며 받는 멘트 (#399) — 채팅을 받는 멘트 몇 번에 한 번이다 (chat_rules.quote_name_every).
+# 닉네임은 외부 텍스트라 지시문에 넣지 않고 채팅 블록에 글과 함께 적는다. 꼴의 ○○ 자리가 닉네임이다.
+# 받는 채팅 모두에 부를 닉네임이 있을 때만 쓴다 — 한 건에만 있을 때 "닉네임이 적히지 않은 채팅은 …처럼 받는다"고
+# 했더니 "닉네임 없는 분은 …라고 하셨네요", "이름 없이 올라온 질문은"이라고 했다 (작은 확인 40번 중 여러 번, T-027)
+_NAMED_QUOTE_RULE = ("아래 청취자 채팅을 짧게 인용하고 한 문장으로 반응한다. 채팅 앞에는 보낸 청취자의 닉네임이 "
+                     "'닉네임 님의 채팅:' 꼴로 적혀 있다. 이번에는 '{named}'처럼 닉네임을 불러 누구의 말인지 밝힌다. "
+                     "닉네임은 적힌 그대로 부른다 — 바꾸거나 줄이거나 지어내지 않고, 다른 채팅의 닉네임과 섞지 않는다. "
+                     "채팅이 질문이면 누가 물었는지부터 말하고 짧게 답한다. "
+                     "질문을 옮길 때는 무엇을 두고 묻는지(음식이나 곡의 이름)를 빼지 않는다. "
+                     "문장 끝은 DJ의 말투로 맺는다. 아이디는 말하지 않는다.")
+NAME_FORM = "○○ 님이 ~라고"
+_NAME_CHARS = re.compile(r"[0-9A-Za-z가-힣 ]+")
+_NAME_LETTERS = re.compile(r"[A-Za-z가-힣]")
+_NAME_MAX_CHARS = 16
+
+
+def spoken_name(nickname: str | None) -> str | None:
+    """방송에서 소리 내어 부를 수 있는 닉네임이면 그 이름, 아니면 None.
+
+    익명, 글자가 둘도 안 되는 것('ㅇㅇ', '123'), 기호가 든 것('user_1234'), 긴 것은 부르지 않는다 — 읽는 소리가 어색하다.
+    """
+    name = " ".join((nickname or "").split())
+    if (not name or name == ANONYMOUS or len(name) > _NAME_MAX_CHARS or not _NAME_CHARS.fullmatch(name)
+            or len(_NAME_LETTERS.findall(name)) < 2 or sum(c.isdigit() for c in name) > 3):
+        return None
+    return name
 # 한 멘트에서 여러 건을 받을 때 건마다 같은 말로 밝히면 "~라고 하신 분, … ~라고 하신 분, …"이 된다
 VARY_FORM_RULE = "여러 건을 받을 때는 건마다 밝히는 말을 달리한다 — 다음 건은 '{other}'처럼 밝힌다."
 # 다음 멘트가 이 채팅을 화제로 이어 간다 (CORNER_DESIGN 5.2절). 예전에는 "이 얘기를 조금 더 해 보겠다"고 말하게
@@ -689,8 +715,15 @@ def build_prompt(step: str, material: Material, profile: StationProfile, *,
         quotes, steer = list(material.quotes), material.extra.get("steer")
         answers = bool(material.extra.get("optional_quotes"))  # 답인 글만 골라 받는다 — 다 받으라고 하지 않는다
         said, other, asked_form = material.extra.get("quote_forms") or (SAID_FORM, None, ASKED_FORM)
-        rule = (_ANSWER_QUOTE_RULE.format(said=said) if answers
-                else _QUOTE_RULE.format(said=said, asked=asked_form))
+        # 닉네임을 부르는 멘트 — 편성 관리자가 부를 수 있는 닉네임을 골라 넘긴다 (Scheduler._rotate_quote_form)
+        names = {} if answers else (material.extra.get("quote_names") or {})
+        if not all(q.request_id in names for q in quotes):
+            names = {}
+        if names:
+            rule = _NAMED_QUOTE_RULE.format(named=material.extra.get("quote_name") or NAME_FORM)
+        else:
+            rule = (_ANSWER_QUOTE_RULE.format(said=said) if answers
+                    else _QUOTE_RULE.format(said=said, asked=asked_form))
         if other and (answers or len(quotes) > 1):
             rule += " " + VARY_FORM_RULE.format(other=other)
         if len(quotes) > 1 and not answers:
@@ -707,7 +740,8 @@ def build_prompt(step: str, material: Material, profile: StationProfile, *,
         if jokes:
             which = "이 채팅은" if len(quotes) == 1 else ", ".join(f"{i}번째" for i in jokes) + " 채팅은"
             rule += " " + JOKE_RULE.format(which=which)
-        chats = "\n".join(q.body for q in quotes)
+        chats = "\n".join(f"{names[q.request_id]} 님의 채팅: {q.body}" if q.request_id in names else q.body
+                          for q in quotes)
         user += f"\n{rule}\n" + data_block(CHAT, chats)
         heard = list(dict.fromkeys(q.heard for q in quotes if q.back_ref and q.heard))[:2]
         if heard:
