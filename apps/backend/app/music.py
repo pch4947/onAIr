@@ -431,7 +431,19 @@ class MusicService:
         if not self.settings.lavalink_password:
             raise HTTPException(503, 'Lavalink is not configured')
         with tempfile.TemporaryDirectory(prefix='onair-youtube-') as temp:
-            converted, metadata, expected_ms = await self.download(video_id, Path(temp))
+            try:
+                converted, metadata, expected_ms = await self.download(video_id, Path(temp))
+            except HTTPException as error:
+                # 받기 자체가 실패했다. 곡 정보(제목·길이)를 알아낸 영상이면 같은 곡의 다른 영상을 찾아 본다.
+                # Lavalink 장애(503)는 다른 영상도 못 받으므로 찾지 않는다
+                known = getattr(error, 'known', None)
+                if error.status_code == 503 or not known:
+                    raise
+                replacement = await self.substitute(video_id, known, known['duration_ms'], Path(temp), 'failed')
+                if replacement is None:
+                    raise
+                converted, played_ms = replacement
+                metadata, expected_ms = known | {'duration_ms': played_ms}, played_ms
             if metadata['duration_ms'] < expected_ms - TRUNCATED_TOLERANCE_SEC * 1000:
                 # 그대로 내보내면 곡이 도중에 끊기고 다음 멘트가 나온다. 이 영상은 쓰지 않는다
                 logger.warning('YouTube audio for %s is cut short: got %.1fs of %.1fs', video_id,
@@ -453,8 +465,8 @@ class MusicService:
             manifest.write_text(json.dumps(metadata), encoding='utf-8')
         return audio, metadata
 
-    async def substitute(self, video_id, metadata, expected_ms, root):
-        """잘린 영상 대신 같은 곡의 다른 영상을 받는다 → (MP3 경로, 실제 길이 ms). 쓸 만한 것이 없으면 None."""
+    async def substitute(self, video_id, metadata, expected_ms, root, reason='cut-short'):
+        """잘렸거나 받지 못한 영상 대신 같은 곡의 다른 영상을 받는다 → (MP3 경로, 실제 길이 ms). 쓸 만한 것이 없으면 None."""
         if metadata['title'] == video_id:
             return None  # 제목을 알아내지 못한 영상은 무엇을 찾을지 모른다
         try:
@@ -473,7 +485,7 @@ class MusicService:
             if other['duration_ms'] < declared_ms - TRUNCATED_TOLERANCE_SEC * 1000:
                 logger.warning('Substitute %s for %s is cut short too', candidate.video_id, video_id)
                 continue
-            logger.warning('Playing %s (%s) in place of cut-short %s', candidate.video_id, candidate.title, video_id)
+            logger.warning('Playing %s (%s) in place of %s %s', candidate.video_id, candidate.title, reason, video_id)
             return converted, other['duration_ms']
         return None
 
@@ -488,12 +500,15 @@ class MusicService:
         try:
             await run_process([sys.executable, '-m', 'app.youtube_worker', video_id, str(root),
                                str(self.settings.youtube_max_seconds)], 120, env=env)
-        except HTTPException:
+        except HTTPException as error:
             failure = root / 'error.json'
             code = json.loads(failure.read_text())['code'] if failure.exists() else 'worker_failed'
             logger.warning('YouTube preparation failed: %s', code)
             if code in ('service_unavailable', 'service_auth', 'media_tools_unavailable'):
                 raise HTTPException(503, 'Lavalink unavailable; contact the administrator') from None
+            known = root / 'info.json'
+            if known.exists():
+                error.known = json.loads(known.read_text(encoding='utf-8'))
             raise
         metadata = json.loads((root / 'result.json').read_text(encoding='utf-8'))
         if metadata['title'] == video_id:

@@ -97,6 +97,8 @@ def download(video_id, directory, max_seconds, *, client=None):
             metadata = validate_metadata(dict(id=info['identifier'], title=info.get('title'),
                 uploader=info.get('author'), duration=info['length'] / 1000,
                 is_live=info.get('isStream', False)), video_id, max_seconds)
+            # 받기가 실패해도 백엔드가 같은 곡의 다른 영상을 찾을 수 있게 곡 정보를 먼저 남긴다
+            (root / 'info.json').write_text(json.dumps(metadata), encoding='utf-8')
         # WEB metadata can be blocked while OAuth TV playback works. Use the
         # requested ID as display title and validate actual file duration below.
         source = root / 'source.media'
