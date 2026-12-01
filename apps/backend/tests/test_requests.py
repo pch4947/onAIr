@@ -158,7 +158,7 @@ class RequestIntegrationTests(unittest.TestCase):
 
     def test_message_and_chat_deliver_kind_and_nickname(self):
         # A client cannot choose who it speaks as: both identity fields come from the token.
-        status, reply = self.call(f'/api/stations/{self.station}/requests', {'prompt': 'x' * 200, 'kind': 'message',
+        status, reply = self.call(f'/api/stations/{self.station}/requests', {'prompt': 'x' * 1000, 'kind': 'message',
                                                     'listenerId': 'someone-else', 'listenerName': '다른사람'})
         self.assertEqual(status, 202)
         self.assertEqual(reply['request']['kind'], 'message')
@@ -168,7 +168,7 @@ class RequestIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 202)
         payloads = [json.loads(fields['payload']) for _, fields in self.redis.xrange(f'engine:{self.station}:in')]
         self.assertEqual(payloads, [
-            dict(request_id=reply['request']['id'], kind='message', body='x' * 200, requester_ref=self.user_id, nickname=self.name),
+            dict(request_id=reply['request']['id'], kind='message', body='x' * 1000, requester_ref=self.user_id, nickname=self.name),
             dict(request_id=chat['request']['id'], kind='chat', body='안녕하세요', requester_ref=self.user_id)])
 
     def test_requests_need_a_valid_token(self):
@@ -195,7 +195,7 @@ class RequestIntegrationTests(unittest.TestCase):
 
     def test_validation_and_no_partial_write_on_wrong_key_type(self):
         for body in [{'prompt': '  '}, {'prompt': 'x', 'kind': 'song'}, {'prompt': 'x' * 4001},
-                     {'prompt': 'x' * 201, 'kind': 'message'}]:
+                     {'prompt': 'x' * 1001, 'kind': 'message'}]:
             self.assertEqual(self.call(f'/api/stations/{self.station}/requests', body)[0], 422)
         self.assertEqual(self.call(f'/api/stations/{self.station}/requests', {'prompt': 'x'}, 'bad key')[0], 422)
         self.redis.set(f'engine:{self.station}:in', 'wrong-type')

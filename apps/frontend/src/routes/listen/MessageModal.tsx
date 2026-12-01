@@ -6,7 +6,8 @@ import { submitRequest } from '@/shared/api'
 import { useCurrentUser } from '@/shared/useCurrentUser'
 import { isUnauthorizedError, LoginExpiredNotice } from '@/routes/listen/LoginExpiredNotice'
 
-const MESSAGE_MAX_LENGTH = 200
+// 백엔드 api.py의 MESSAGE_MAX_LENGTH와 같다 (#401)
+const MESSAGE_MAX_LENGTH = 1000
 
 interface MessageModalProps {
   stationId: string
@@ -51,6 +52,7 @@ export function MessageModal({ stationId, listenerName, onClose, onSubmitted }: 
 
         <p className="text-xs text-text-muted">
           보낸 사연은 DJ가 방송에서 읽어 줄 수 있어요. 익명을 선택하지 않으면 닉네임도 함께 불려요.
+          긴 사연은 DJ가 앞부분을 읽고 나머지는 간추려 소개해요.
         </p>
 
         <label className="flex flex-col gap-1.5">
@@ -62,7 +64,7 @@ export function MessageModal({ stationId, listenerName, onClose, onSubmitted }: 
             onChange={(event) => { setBody(event.target.value); sendMutation.reset() }}
             disabled={sendMutation.isPending}
             placeholder="DJ에게 전하고 싶은 이야기를 적어주세요"
-            className="h-32 w-full resize-none rounded-lg border border-field-border bg-field-bg px-3.5 py-3 text-base text-text placeholder:text-sm placeholder:text-field-placeholder md:text-[13px] md:placeholder:text-[13px]"
+            className="h-44 w-full resize-none rounded-lg md:h-56 border border-field-border bg-field-bg px-3.5 py-3 text-base text-text placeholder:text-sm placeholder:text-field-placeholder md:text-[13px] md:placeholder:text-[13px]"
           />
           <span className="self-end text-[11px] text-text-muted">{body.length}/{MESSAGE_MAX_LENGTH}</span>
         </label>
