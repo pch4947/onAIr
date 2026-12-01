@@ -54,7 +54,7 @@ from ..inputs.on_air import OnAirTimeline
 from ..inputs.pool import QuotePool, leans
 from ..inputs.router import BOARD_STORY, CHAT, MESSAGE, SONG_REQUEST, normalize_kind
 from ..inputs.rules import ChatRules
-from ..inputs.selector import RELEVANCE, QuoteSelector
+from ..inputs.selector import ARRIVAL, QuoteSelector
 from ..inputs.topic_plan import NEW, TopicPlan
 from ..inputs.votes import PENDING, VoteRound, view
 from ..pipeline.pipeline import GenerationPipeline
@@ -214,7 +214,8 @@ class Scheduler:
         self.timeline = OnAirTimeline()
         self.callbacks = CallbackStore()  # 방송에 나간 청취자 입력 — 다시 꺼내기·엔딩 돌아보기 소재
         sources.talk_points = self._talk_point
-        # 일반 방의 기본 기준은 화제 관련성 우선(U12). 실험용 방은 조건이 정한다
+        # 일반 방은 온 순서대로 고른다 (U12, 2026-12-01 결정 — 그 전에는 화제 관련성 우선이었고 같으면 나중에 온 글을
+        # 먼저 골랐다). 실험용 방은 조건이 정한다
         experiment = config.experiment or {}
         self.pool = QuotePool(
             reaction_window_sec=experiment.get("window_sec", chat_rules.reaction_window_sec),
@@ -222,7 +223,7 @@ class Scheduler:
             track_end=self.timeline.track_end, mood_window_sec=chat_rules.mood_window_sec,
         )
         self.selector = QuoteSelector(
-            experiment.get("selector", RELEVANCE), flood_threshold=chat_rules.flood_threshold,
+            experiment.get("selector", ARRIVAL), flood_threshold=chat_rules.flood_threshold,
             max_quote_chars=chat_rules.max_quote_chars, violates=violates,
         )
         self._violates = violates
@@ -243,6 +244,8 @@ class Scheduler:
         self._asked: Asked | None = None  # 던졌고 아직 받지 않은 질문
         self._song_hold: tuple[str, float] | None = None  # 가장 최근에 소개한 곡의 (앵커, 소개를 만든 때)
         self._song_before: tuple[str, float] | None = None  # 그 앞 곡 — 소개가 나가지 못하면 여기로 되돌린다
+        # 방송에 나가는 곡의 (앵커, 소개를 만든 때) — 첫 곡부터 차례대로. 지난 곡 때 온 채팅을 가린다 (_chat_since)
+        self._songs: list[tuple[str, float]] = []
         self._questions: list[str] = []  # 오늘 던진 질문들 — 같은 것을 또 묻지 않게 곡 소개에 알려 준다
         # 백엔드가 알리는 재생 시작 시각은 청취자가 듣는 시각이다(방송 지연만큼 뒤). 알림을 받은 때와의 차이가 그 지연이다
         self._air_delay_sec = 0.0
@@ -570,6 +573,7 @@ class Scheduler:
                 keywords(f"{song.get('title', '')} {song.get('artist', '')}"))
             self.timeline.append(None, self._last_anchor, 0, self._started_at,
                                  track_ref=song["track_ref"], track_ms=self._first_song_ms)
+            self._songs.append((self._last_anchor.id, self._started_at))
         while not stop.is_set() and time.time() < self._end_at:
             if max_segments is not None and self._seq >= max_segments:
                 break
@@ -937,10 +941,6 @@ class Scheduler:
             material.items = []
         anchor = self._anchor_for(planned)
         if step.items == "track":
-            # 반응은 곡 하나만 넘긴다. 곡 뒤에 이야기 없이 또 곡이 오면(신청곡 등), 앞 곡 전에 온 반응은 두 곡 뒤의
-            # 멘트가 전하게 된다 — "앞선 곡과 신청곡을 건너뛰며 지나간 화제를 불쑥 꺼낸다" (시험 실행 20261119-211622)
-            if self._song_hold is not None:
-                await self._mark_expired(self.pool.drop_moods(before=self._song_hold[1]))
             self._song_before = self._song_hold
             self._song_hold = (anchor.id, time.time())
         await self._expire_inputs(time.time())
@@ -954,6 +954,12 @@ class Scheduler:
             self._attach_asked(material)
         material.quotes = self._take_quotes(corner.mode("chat"), step_kind, anchor, material)
         self._rotate_quote_form(material)
+        # 이 뒤에 만드는 멘트는 이 곡이 끝난 뒤에 나간다 — 앞 곡이 끝나기 전에 온 글은 이제 받지 않는다 (_chat_since).
+        # 이 곡 소개는 곡 앞에 나가므로 위에서 먼저 고른다. 더미 곡은 실제로 나가지 않아 경계로 세지 않는다
+        if step.items == "track" and not (material.track or {}).get("dummy"):
+            self._songs.append((anchor.id, time.time()))
+            del self._songs[:-3]
+            await self._expire_inputs(time.time())
         # 반응을 뭉쳐서 전하는 자리는 곡 뒤 첫 멘트 하나다 — 이야기를 새로 여는 자리라 끊을 흐름이 없다.
         # 그 멘트가 질문의 답을 받는 차례면 답만 받는다. 이 자리를 놓친 반응은 받지 않는다 (5.1.5절, T-019)
         if material.extra.get("after_song"):
@@ -1084,7 +1090,7 @@ class Scheduler:
         """
         asked = self._asked
         if (asked is None or asked.corner not in self.fmt.corners or self._talk_comes_next()
-                or time.time() - asked.at > self.chat_rules.question_open_sec):
+                or self._question_closed(asked, time.time())):
             return None
         return ClockEntry(self.fmt.corner(asked.corner))
 
@@ -1160,7 +1166,7 @@ class Scheduler:
         asked, self._asked = self._asked, None
         if asked is None:
             return
-        if time.time() - asked.at > self.chat_rules.question_open_sec:
+        if self._question_closed(asked, time.time()):
             self.telemetry.log_question("dropped", asked.text)
             return
         material.extra["asked"] = asked.text
@@ -1170,6 +1176,15 @@ class Scheduler:
         if self._run is not None:
             self._run.asked = asked.text
         self.telemetry.log_question("answered", asked.text)
+
+    def _question_closed(self, asked: Asked, now: float) -> bool:
+        """받을 때를 놓친 질문 — 질문을 던진 곡이 끝난 뒤로 question_open_sec이 지났다.
+
+        질문을 만든 때부터 세면 긴 곡에서는 곡이 끝나기 전에 접힌다 — 곡 뒤 멘트는 질문을 만든 지 '곡 길이 + 0~15초'
+        뒤에 만들므로, 4분 45초쯤보다 긴 곡이면 답이 와 있어도 받는 멘트가 나오지 않았다 (#392).
+        """
+        since = max(asked.at, self.timeline.track_end(asked.anchor_id) or 0.0)
+        return now - since > self.chat_rules.question_open_sec
 
     def _talk_point(self, run: CornerRun) -> dict | None:
         """이야기 단계의 소재 하나 — 인용할 채팅 → 다시 꺼낼 청취자 이야기 → 갈래의 말할 거리 (CORNER_DESIGN 7.7절).
@@ -1252,7 +1267,20 @@ class Scheduler:
         self._last_anchor = anchor
         return anchor
 
+    def _chat_since(self) -> float | None:
+        """채팅을 받는 가장 이른 때 — 가장 최근에 소개한 곡의 앞 곡이 끝난 때다. 그 전에 온 글은 받지 않는다.
+
+        A곡이 나가는 동안 온 글을 그다음 B곡까지 끝난 뒤에 "A 들으실 때 ~라고 남겨 주신 분"으로 읽었다 — 그럴 바에는
+        읽지 않는 편이 낫다 (2026-12-01 청취, #392). 곡 뒤에 읽는 글은 그 앞 곡이 끝난 뒤에 온 것만이다.
+        앞 곡의 소개가 아직 제출되지 않아 끝나는 때를 모르면 그 소개를 만든 때로 본다.
+        """
+        if len(self._songs) < 2:
+            return None
+        anchor_id, built_at = self._songs[-2]
+        return self.timeline.track_end(anchor_id) or built_at
+
     async def _expire_inputs(self, now: float) -> None:
+        self.pool.since = self._chat_since()
         seq = self._last_anchor.seq if self._last_anchor else None
         await self._mark_expired(self.pool.expire(now, seq))
 
@@ -1544,6 +1572,12 @@ class Scheduler:
         hold = self._song_hold
         if hold is not None and job.material.track and job.anchor is not None and hold[0] == job.anchor.id:
             self._song_hold = self._song_before
+        self._forget_song(job)
+
+    def _forget_song(self, job: GenerationJob | None) -> None:
+        """나가지 않게 된 곡은 채팅을 가르는 경계로 세지 않는다 (_chat_since)."""
+        if job is not None and job.material.track and job.anchor is not None:
+            self._songs = [song for song in self._songs if song[0] != job.anchor.id]
 
     def _put_back_track(self, job: GenerationJob) -> None:
         """곡 소개 멘트가 나가지 못했다 — 소개하려던 곡을 다음 곡 소개 차례로 돌린다 (#216)."""
@@ -1577,6 +1611,7 @@ class Scheduler:
         self.pipeline.take_aired(sub.id)
         if job is not None:
             self._put_back_track(job)
+            self._forget_song(job)
         quoted = self._quoted.pop(sub.id, None)
         if quoted is None:
             return 0

@@ -1,4 +1,4 @@
-"""인용 후보 풀 — 시간 창과 앵커 유효성으로 입력을 만료시킨다 (CORNER_DESIGN 5.1.3절)."""
+"""인용 후보 풀 — 시간 창, 앵커 유효성, 곡의 경계로 입력을 만료시킨다 (CORNER_DESIGN 5.1.3, 5.1.6절)."""
 from __future__ import annotations
 
 from collections import deque
@@ -46,6 +46,9 @@ class QuotePool:
         self.standalone_window_sec = standalone_window_sec
         self.mood_window_sec = mood_window_sec
         self._track_end = track_end
+        # 이보다 먼저 온 글은 받지 않는다 — 지난 곡 때 온 글이다. 편성 관리자가 곡을 소개할 때마다 옮긴다
+        # (scheduler._chat_since, CORNER_DESIGN 5.1.6절)
+        self.since: float | None = None
         self.items: list[ListenerRequest] = []
         self._arrivals: deque[float] = deque()
 
@@ -83,13 +86,9 @@ class QuotePool:
         return [req for req in self.items
                 if req.received_at >= since and req.tone != TONE_PENDING and req.about != ABOUT_SONG]
 
-    def drop_moods(self, before: float | None = None) -> list[ListenerRequest]:
-        """곡 뒤 첫 멘트가 지나갔다 — 그 자리를 놓친 반응은 받지 않는다. 뺀 글을 돌려준다.
-
-        before를 주면 그 전에 온 반응만 뺀다.
-        """
-        gone = [req for req in self.items if is_mood(req) and req.tone != TONE_PENDING
-                and (before is None or req.received_at < before)]
+    def drop_moods(self) -> list[ListenerRequest]:
+        """곡 뒤 첫 멘트가 지나갔다 — 그 자리를 놓친 반응은 받지 않는다. 뺀 글을 돌려준다."""
+        gone = [req for req in self.items if is_mood(req) and req.tone != TONE_PENDING]
         self.items = [req for req in self.items if req not in gone]
         return gone
 
@@ -112,6 +111,8 @@ class QuotePool:
         return items
 
     def _alive(self, req: ListenerRequest, now: float, generating_seq: int | None) -> bool:
+        if self.since is not None and req.received_at < self.since:
+            return False
         if not leans(req):
             return now - req.received_at <= self.standalone_window_sec
         if is_mood(req):  # 무엇에 대한 반응인지 함께 전한다 — 앵커가 바뀐 뒤에 나가도 뜻이 통한다

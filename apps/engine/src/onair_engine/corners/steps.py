@@ -194,6 +194,12 @@ SOFT_QUESTION_RULE = ("청취자의 대답을 기다리는 질문은 하지 않�
 # 이야기 덩어리 — 곡 사이 말을 한 번에 쓴다. 문단 하나가 세그먼트 하나로 합성된다 (pipeline._write_block)
 BLOCK_STEP = "talk_block"
 BLOCK_MARKER = "이야기 한 덩어리"
+# 엔딩 곡 뒤에는 멘트가 없다 — 물어도, 채팅을 청해도 받을 자리가 없다. 엔딩 곡을 소개하며 감상을 채팅으로 보내 달라고
+# 했다 (2026-12-01 청취, #392). 앞에 나간 곡 소개의 "곡 듣는 동안 채팅으로 보내 주세요"가 직전 멘트 맥락에 남아 있어 따라 한다
+# 묻기로 한 곡 소개(ASK_RULE)가 아니면 묻지 않는다 — 엔진은 그 질문을 모르므로 곡 뒤에 답을 받는 멘트가 없다 (#392)
+INTRO_NO_ASK_RULE = "이번 곡 소개에서는 청취자에게 질문하지 않고, 채팅이나 곡 감상을 보내 달라고 하지 않는다."
+CLOSING_NO_ASK_RULE = ("이 곡이 방송의 마지막 순서이고, 곡이 끝난 뒤에는 멘트가 없다. 청취자에게 질문하지 않고, "
+                       "채팅이나 곡 감상을 보내 달라고 하지 않으며, 곡이 끝난 뒤에 읽겠다거나 다시 오겠다고 하지 않는다.")
 PREV_TRACK = "방금 나간 곡"
 
 
@@ -460,6 +466,8 @@ def _music_intro(m: Material) -> str:
     # 문장처럼 읽히는 제목은 말에 녹여 버린다 — "겨울을 걷는다"를 "윤딴딴의 겨울을 걷습니다"로 소개했다 (2026-11-15, #295)
     text = ("다음 곡을 소개하는 멘트를 2문장 이내로 작성하라. 곡 제목은 적힌 그대로 한 글자도 바꾸지 않고 부른다 — "
             "제목이 문장처럼 보여도 말끝을 바꾸거나 풀어 말하지 않는다.")
+    if not m.extra.get("ask"):
+        text += f" {INTRO_NO_ASK_RULE}"
     if m.track.get("requester_nickname"):
         text, info = _requester_lines(m.track, text, track_line(m.track), "청취자의 신청곡임을 닉네임과 함께 소개한다.")
         return text + "\n" + data_block(TRACK, info)
@@ -605,7 +613,7 @@ def _closing_lookback(m: Material) -> str:
 
 
 def _closing_farewell(m: Material) -> str:
-    text = "마지막 곡을 소개하고 끝인사를 하는 멘트를 3문장 이내로 작성하라."
+    text = f"마지막 곡을 소개하고 끝인사를 하는 멘트를 3문장 이내로 작성하라. {CLOSING_NO_ASK_RULE}"
     if not m.track:
         return text
     info = track_line(m.track)
