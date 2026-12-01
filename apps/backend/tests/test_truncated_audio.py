@@ -95,6 +95,13 @@ class SubstituteChoiceTests(unittest.TestCase):
                 ('Queen - Bohemian Rhapsody 피아노커버', 'someone'),
                 ('Queen - Bohemian Rhapsody (Piano)', 'someone'),
                 ('Queen - Bohemian Rhapsody 여자키', 'someone'),
+                # 운영 서버에서 실제로 뽑혔던 일본어 표기 (2026-12-01)
+                ('Bohemian Rhapsody (カラオケ) (原曲歌手:Queen)', 'someone'),
+                ('Bohemian Rhapsody Originally Performed By Queen （オルゴール）', 'someone'),
+                ('Queen - Bohemian Rhapsody 歌ってみた', 'someone'),
+                ('Queen - Bohemian Rhapsody', 'カラオケ歌っちゃ王'),
+                # 제목이 해시태그 묶음이다
+                ('#Queen #Bohemian #Rhapsody #FreddieMercury', 'someone'),
                 # 제목에는 표시가 없고 채널이 노래방·반주 채널이다
                 ('Queen - Bohemian Rhapsody', 'Sing King Karaoke'),
                 ('Queen - Bohemian Rhapsody', '또또 노래방'),

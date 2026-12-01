@@ -319,14 +319,19 @@ _VERSION_WORDS = frozenset((
     'live', 'remix', 'cover', 'karaoke', 'instrumental', 'inst', 'mr', 'acoustic', 'nightcore', 'slowed', 'sped',
     'reverb', 'reaction', 'concert', 'session', 'demo', 'mashup', 'medley', 'mix', 'edit', 'clean', 'bass', 'boosted',
     'instrumentals', 'minus', 'backing', 'offvocal', 'vocal', 'vocals', 'acapella', 'piano', 'guitar', 'orchestra',
-    'lofi', 'tribute', 'tutorial', 'lesson', 'ringtone', 'tj', 'ky'))
+    'lofi', 'tribute', 'tutorial', 'lesson', 'ringtone', 'tj', 'ky', 'originally', 'performed'))
 # 한글은 붙여 쓴다("금영노래방", "MR반주곡", "피아노커버") — 낱말 안에 들어 있기만 해도 그 표시로 본다
 _VERSION_STEMS = ('라이브', '리믹스', '커버', '노래방', '가라오케', '반주', '엠알', '인스트', '직캠', '무대', '콘서트',
                   '어쿠스틱', '메들리', '모음', '피아노', '오르골', '아카펠라', '남자키', '여자키', '보컬제거', '벨소리',
-                  '강좌', '레슨', '따라부르기')
+                  '강좌', '레슨', '따라부르기',
+                  # 일본어 (2026-12-01 운영 로그: "(カラオケ) (原曲歌手:NewS)", "（オルゴール）"이 대체 영상으로 뽑혔다)
+                  'カラオケ', 'オルゴール', '原曲歌手', 'インスト', 'オフボーカル', 'ガイド', 'ピアノ', 'カバー', 'ライブ',
+                  '歌ってみた', '弾いてみた', '叩いてみた')
 _ALTERED = re.compile(r'[0-9]+(d|hz|k?bps)')
 # 노래방·반주 음원을 올리는 채널. 제목에 표시가 없어도 채널로 안다
-_BACKING_CHANNEL = re.compile(r'(?i)karaoke|instrumental|노래방|가라오케|반주|금영|태진|\bmr\b|엠알')
+_BACKING_CHANNEL = re.compile(r'(?i)karaoke|instrumental|노래방|가라오케|반주|금영|태진|\bmr\b|엠알|カラオケ|オルゴール')
+# 제목이 해시태그 묶음인 영상은 곡이 아니라 팬이 올린 짧은 영상이다
+SUBSTITUTE_MAX_HASHTAGS = 1
 # 화면이 멈춰 있는 영상임을 알리는 말 — 이런 후보를 먼저 받아 본다
 _STILL_WORDS = frozenset(('audio', 'lyric', 'lyrics', 'topic', '가사', '음원'))
 
@@ -362,6 +367,7 @@ def substitute_order(candidates, video_id, title, expected_ms, channel=''):
         words = set(title_words(candidate.title))
         gap = abs(candidate.duration_ms - expected_ms)
         if (candidate.video_id == video_id or gap > SUBSTITUTE_LENGTH_TOLERANCE_SEC * 1000
+                or candidate.title.count('#') > SUBSTITUTE_MAX_HASHTAGS
                 or version_marks(words) != version
                 or bool(_BACKING_CHANNEL.search(candidate.channel)) != backing):
             continue
