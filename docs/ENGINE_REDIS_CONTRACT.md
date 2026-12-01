@@ -618,7 +618,7 @@ wsl redis-cli XADD engine:st_local_dev:in '*' type request.arrived contract_vers
 | `kind` | 보내는 곳 (프론트) | `body` 상한 `[예시]` |
 |---|---|---|
 | `chat` | 플레이어 채팅창 | 100자 |
-| `message` | 플레이어 "사연 보내기" 폼 (v1의 `story`) | 200자 |
+| `message` | 플레이어 "사연 보내기" 폼 (v1의 `story`) | 1000자 (#401 — 200자를 넘으면 엔진이 첫 한두 문장만 그대로 읽고 나머지는 간추린다) |
 | `song_request` | 신청곡 폼 (v1의 `song`) — `track` 필수, `body`는 한마디 | 60자 |
 
 - `nickname`은 방송에서 부를 이름이다(`message`·`song_request` 낭독용). `requester_ref`(내부 ID)는 프롬프트에 넣지 않는다. 사연 보내기 폼에 "방송에서 닉네임이 불릴 수 있음" 동의 표시가 필요하다 `[미정]`.

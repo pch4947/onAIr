@@ -87,7 +87,7 @@ class StationApiTests(unittest.IsolatedAsyncioTestCase):
         default_runtime(app).requests = SimpleNamespace(create=AsyncMock(return_value={'id': 'req-1', 'listenerId': 'user-1'}))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
             for body in [{}, {'prompt': ''}, {'prompt': 5}, {'prompt': '노래 부탁해요', 'kind': 'mood'},
-                         {'prompt': 'x' * 201, 'kind': 'message'}]:
+                         {'prompt': 'x' * 1001, 'kind': 'message'}]:
                 with self.subTest(body=body):
                     self.assertEqual((await client.post('/api/stations/st_local_dev/requests', json=body)).status_code, 422)
             default_runtime(app).requests.create.assert_not_awaited()
@@ -98,6 +98,9 @@ class StationApiTests(unittest.IsolatedAsyncioTestCase):
             args, kwargs = default_runtime(app).requests.create.await_args
             self.assertEqual(args[:3], ('안녕', 'user-1', 'message'))
             self.assertIsNone(kwargs['listener_name'])
+            # 사연은 1000자까지 받는다 (#401)
+            long_message = {'prompt': '가' * 1000, 'kind': 'message'}
+            self.assertEqual((await client.post('/api/stations/st_local_dev/requests', json=long_message)).status_code, 202)
             await client.post('/api/stations/st_local_dev/requests', json=sent | {'listenerName': '다른사람'})
             self.assertEqual(default_runtime(app).requests.create.await_args.kwargs['listener_name'], '로그인이름')
     async def test_stream_state_reports_current_corner_only_while_on_air(self):

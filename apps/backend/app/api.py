@@ -109,7 +109,8 @@ async def engine_request_state(request_id: str, request: Request):
     if raw is None:
         raise HTTPException(404, "Request state not received")
     return json.loads(raw)
-MESSAGE_MAX_LENGTH = 200
+# 사연 보내기 글자 수 (#401). 200자를 넘는 사연은 엔진이 첫 한두 문장만 그대로 읽고 나머지는 간추린다
+MESSAGE_MAX_LENGTH = 1000
 Seconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 PositiveSeconds = Annotated[float, Field(ge=1, allow_inf_nan=False)]
 
