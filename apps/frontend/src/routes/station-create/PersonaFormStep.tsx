@@ -20,11 +20,12 @@ import type {
 
 const BROADCAST_MINUTES_OPTIONS = [30, 45, 60]
 
+// 'DJ 대 청취자' 코너는 폐지했다 (#404, 2026-12-01) — 고를 수 없게만 했다. 되살리려면 다시 넣는다:
+// { value: 'dj_vs_listeners', label: 'DJ와의 미니게임' }
 const CORNER_OPTIONS: { value: TalkCorner; label: string }[] = [
   { value: 'story_corner', label: '게시판 사연 읽기' },
   { value: 'text_corner', label: '채팅 소통' },
   { value: 'topic_talk', label: '주제 토크' },
-  { value: 'dj_vs_listeners', label: 'DJ와의 미니게임' },
 ]
 const NEWS_SECTION_OPTIONS: { value: NewsSection; label: string }[] = [
   { value: 'general', label: '종합' },
@@ -218,6 +219,7 @@ export function PersonaFormStep({ format, onBack, onSubmit, serverErrors = {} }:
         </div>
       )}
 
+      {/* 뉴스 형식은 고를 수 없다(#404) — 형식 선택에 뉴스를 되살리면 이 분야 칩도 다시 보인다 */}
       {format === 'news' && (
         <div className="flex flex-col gap-2">
           <span className={fieldLabelClass}>분야 (2~3개)</span>
