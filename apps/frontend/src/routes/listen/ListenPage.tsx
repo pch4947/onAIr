@@ -113,10 +113,13 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
   const stationStatus = broadcastStateQuery.data?.stationStatus
   const stationFormat = broadcastStateQuery.data?.stationFormat
   const djName = broadcastStateQuery.data?.djName
-  // 음악·뉴스 형식은 엔진이 사연(message)을 방송에 반영하지 않는다
-  const canSendMessage = stationFormat !== 'music' && stationFormat !== 'news'
+  // draining: DJ가 끝인사를 하고 떠난 뒤 마지막 곡이 아직 나가는 동안(3~4분). 듣는 사람에게는 아직 방송 중이라
+  // "정리 중"으로 보이지 않고 채팅도 보낼 수 있다. DJ는 이미 떠나 채팅을 읽지 않는다 (#394)
+  const lastSong = stationStatus === 'draining'
+  // 음악·뉴스 형식은 엔진이 사연(message)을 방송에 반영하지 않는다. 마지막 곡 동안에는 읽을 코너가 없다
+  const canSendMessage = stationFormat !== 'music' && stationFormat !== 'news' && !lastSong
   const ended = stationStatus === 'ended' || stationStatus === 'rejected'
-  const ending = ['stopping', 'cleaning', 'draining'].includes(stationStatus ?? '')
+  const ending = ['stopping', 'cleaning'].includes(stationStatus ?? '')
 
   useEffect(() => {
     if (!stationId) return
@@ -420,7 +423,8 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
 
             <div className={`flex flex-col gap-1.5 bg-black/35 px-4 py-3.5 md:absolute md:inset-x-0 md:bottom-0 ${chatHidden ? 'absolute inset-x-0 bottom-0' : ''}`}>
               <p className="hidden text-base font-semibold text-white md:block">
-                {ended ? '방송이 종료되었습니다' : ending ? '방송 종료 후 정리 중입니다' : isPlaying ? '라이브 방송 청취 중' : hlsUrl ? '' : '방송 준비 중…'}
+                {ended ? '방송이 종료되었습니다' : ending ? '방송 종료 후 정리 중입니다'
+                  : lastSong ? '마지막 곡이 나가고 있어요' : isPlaying ? '라이브 방송 청취 중' : hlsUrl ? '' : '방송 준비 중…'}
               </p>
               <div className="flex items-center gap-3">
                 <button
@@ -472,7 +476,8 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
                   ? '방송 상태 불러오는 중...'
                   : broadcastStateQuery.isError || !broadcastStateQuery.data
                     ? '방송 상태를 불러오지 못했습니다'
-                    : `방송 상태: ${ended ? '종료됨' : ending ? '종료·정리 중' : STREAM_STATUS_LABEL[broadcastStateQuery.data.stream.status]}`}
+                    : `방송 상태: ${ended ? '종료됨' : ending ? '종료·정리 중' : lastSong ? '마지막 곡'
+                      : STREAM_STATUS_LABEL[broadcastStateQuery.data.stream.status]}`}
               </p>
             </div>
           </div>
@@ -595,6 +600,9 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
               )}
             </ul>
           </div>
+          {lastSong && (
+            <p role="status" className="text-[11px] text-text-muted">마지막 곡이에요. 지금 보내는 채팅은 방송에서 읽지 않아요</p>
+          )}
           {submitRequestMutation.isPending && (
             <p className="text-[11px] text-text-muted">전송 중...</p>
           )}
