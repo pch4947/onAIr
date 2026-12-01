@@ -88,6 +88,22 @@ class DownloadTests(unittest.TestCase):
                 self.run_download(handler)
             self.assertEqual(calls, ['/v4/loadtracks'])
 
+    def test_failed_stream_leaves_the_song_information_behind(self):
+        # 백엔드가 같은 곡의 다른 영상을 찾을 때 쓴다. 지원하지 않는 영상은 남기지 않는다
+        for info, expected in [({}, dict(track_ref='yt:' + VIDEO, title='test', artist='artist', duration_ms=19000)),
+                               (dict(length=601000), None)]:
+            with self.subTest(info=info), tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                    'ONAIR_LAVALINK_PASSWORD': 'internal-test-password'}):
+                def handler(request, info=info):
+                    return (httpx.Response(200, json=self.metadata(**info))
+                            if request.url.path == '/v4/loadtracks' else httpx.Response(500))
+                with httpx.Client(transport=httpx.MockTransport(handler), base_url='http://internal') as client, \
+                        self.assertRaises((DownloadFailure, ValueError)):
+                    download(VIDEO, directory, 600, client=client)
+                known = Path(directory) / 'info.json'
+                self.assertEqual(json.loads(known.read_text()) if known.exists() else None, expected)
+                self.assertFalse((Path(directory) / 'result.json').exists())
+
     def test_service_auth_and_stream_failure_have_fixed_codes(self):
         for code, expected in [(401, 'service_auth'), (503, 'service_unavailable')]:
             with self.subTest(code=code), self.assertRaisesRegex(DownloadFailure, expected):

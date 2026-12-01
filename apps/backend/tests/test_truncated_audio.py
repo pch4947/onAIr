@@ -109,6 +109,7 @@ class TruncatedAudioTests(unittest.IsolatedAsyncioTestCase):
         """
         self.downloaded = []
         self.searched = None
+        self.failure_code = getattr(self, 'failure_code', 'stream_failed_check_lavalink')
 
         async def worker(args, timeout, **kwargs):
             if args[0] != sys.executable:
@@ -116,6 +117,14 @@ class TruncatedAudioTests(unittest.IsolatedAsyncioTestCase):
             video, root = args[3], Path(args[4])
             self.downloaded.append(video)
             actual, declared = actual_seconds, declared_seconds
+            if video == VIDEO and actual is None:
+                # 곡 정보는 알아냈는데 소리를 받지 못했다. declared가 None이면 곡 정보도 없다
+                if declared is not None:
+                    (root / 'info.json').write_text(json.dumps(dict(
+                        track_ref='yt:' + video, title='가수 - 노래 MV', artist='가수',
+                        duration_ms=round(declared * 1000))), encoding='utf-8')
+                (root / 'error.json').write_text(json.dumps({'code': self.failure_code}), encoding='utf-8')
+                raise HTTPException(502, 'Audio preparation failed')
             if video != VIDEO:
                 if others[video] is None:
                     raise HTTPException(502, 'Audio preparation failed')
@@ -167,6 +176,47 @@ class TruncatedAudioTests(unittest.IsolatedAsyncioTestCase):
         with self.downloading(2, 30):
             again, cached = await self.service.prepare(VIDEO, 'music_swapped')
         self.assertEqual((again, cached, self.downloaded), (audio, metadata, []))
+
+    async def test_failed_download_is_replaced_by_another_upload_of_the_song(self):
+        found = [candidate(OTHER, '가수 - 노래 (Audio)', 30)]
+        with self.downloading(None, 30, {OTHER: (3, 3)}, found), self.assertLogs(music.logger, 'WARNING') as logs:
+            audio, metadata = await self.service.prepare(VIDEO, 'music_failed_swapped')
+        self.assertEqual(self.searched, ('가수 노래 audio', music.SUBSTITUTE_SEARCH))
+        self.assertEqual(self.downloaded, [VIDEO, OTHER])
+        self.assertEqual((metadata['track_ref'], metadata['title'], metadata['artist']),
+                         ('yt:' + VIDEO, '노래', '가수'))
+        self.assertAlmostEqual(metadata['duration_ms'], 3000, delta=150)
+        self.assertAlmostEqual(await audio_seconds(ffprobe_path(self.settings), audio), 3.0, delta=0.15)
+        self.assertEqual(json.loads((self.directory / 'music_failed_swapped.json').read_text(encoding='utf-8')),
+                         metadata)
+        self.assertIn(f'Playing {OTHER}', logs.output[-1])
+        self.assertIn(f'in place of failed {VIDEO}', logs.output[-1])
+
+    async def test_failed_download_keeps_its_error_when_nothing_fits(self):
+        # 길이가 다른 영상, 다른 곡, 검색 실패 — 다른 곡으로 바꾸지 않고 원래 오류를 그대로 낸다
+        for found in ([candidate(OTHER, '가수 - 노래 (Audio)', 90)], [candidate(OTHER, '남의 곡', 30)],
+                      [], HTTPException(502, 'Search failed')):
+            with self.subTest(found=found), self.downloading(None, 30, {}, found), \
+                    self.assertLogs(music.logger, 'WARNING'), self.assertRaises(HTTPException) as raised:
+                await self.service.prepare(VIDEO, 'music_failed')
+            self.assertEqual((raised.exception.status_code, raised.exception.detail),
+                             (502, 'Audio preparation failed'))
+            self.assertEqual(self.downloaded, [VIDEO])
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    async def test_failed_download_of_an_unknown_video_is_not_searched(self):
+        # 곡 정보를 알아내지 못한 영상(삭제·비공개·지원하지 않는 영상)은 무엇을 찾을지 모른다
+        with self.downloading(None, None, {}, [candidate(OTHER, '가수 - 노래 (Audio)', 30)]), \
+                self.assertLogs(music.logger, 'WARNING'), self.assertRaises(HTTPException):
+            await self.service.prepare(VIDEO, 'music_unknown')
+        self.assertEqual((self.searched, self.downloaded), (None, [VIDEO]))
+
+    async def test_lavalink_outage_is_not_searched(self):
+        self.failure_code = 'service_unavailable'
+        with self.downloading(None, 30, {}, [candidate(OTHER, '가수 - 노래 (Audio)', 30)]), \
+                self.assertLogs(music.logger, 'WARNING'), self.assertRaises(HTTPException) as raised:
+            await self.service.prepare(VIDEO, 'music_outage')
+        self.assertEqual((raised.exception.status_code, self.searched, self.downloaded), (503, None, [VIDEO]))
 
     async def test_substitute_that_fails_or_is_cut_too_is_skipped(self):
         found = [candidate(OTHER, '가수 - 노래 (Audio)', 30), candidate(THIRD, '가수 - 노래 (Lyrics)', 31),
