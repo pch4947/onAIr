@@ -318,8 +318,15 @@ _TITLE_NOISE = frozenset((
 _VERSION_WORDS = frozenset((
     'live', 'remix', 'cover', 'karaoke', 'instrumental', 'inst', 'mr', 'acoustic', 'nightcore', 'slowed', 'sped',
     'reverb', 'reaction', 'concert', 'session', 'demo', 'mashup', 'medley', 'mix', 'edit', 'clean', 'bass', 'boosted',
-    '라이브', '리믹스', '커버', '노래방', '반주', '직캠', '무대', '콘서트', '어쿠스틱', '메들리', '모음'))
+    'instrumentals', 'minus', 'backing', 'offvocal', 'vocal', 'vocals', 'acapella', 'piano', 'guitar', 'orchestra',
+    'lofi', 'tribute', 'tutorial', 'lesson', 'ringtone', 'tj', 'ky'))
+# 한글은 붙여 쓴다("금영노래방", "MR반주곡", "피아노커버") — 낱말 안에 들어 있기만 해도 그 표시로 본다
+_VERSION_STEMS = ('라이브', '리믹스', '커버', '노래방', '가라오케', '반주', '엠알', '인스트', '직캠', '무대', '콘서트',
+                  '어쿠스틱', '메들리', '모음', '피아노', '오르골', '아카펠라', '남자키', '여자키', '보컬제거', '벨소리',
+                  '강좌', '레슨', '따라부르기')
 _ALTERED = re.compile(r'[0-9]+(d|hz|k?bps)')
+# 노래방·반주 음원을 올리는 채널. 제목에 표시가 없어도 채널로 안다
+_BACKING_CHANNEL = re.compile(r'(?i)karaoke|instrumental|노래방|가라오케|반주|금영|태진|\bmr\b|엠알')
 # 화면이 멈춰 있는 영상임을 알리는 말 — 이런 후보를 먼저 받아 본다
 _STILL_WORDS = frozenset(('audio', 'lyric', 'lyrics', 'topic', '가사', '음원'))
 
@@ -336,7 +343,8 @@ def substitute_query(title):
 
 def version_marks(words):
     """제목 낱말 가운데 어떤 녹음인지 알리는 것. "8d"·"12d"·"432hz"처럼 소리를 손본 표시도 여기에 든다."""
-    return {word for word in words if word in _VERSION_WORDS or _ALTERED.fullmatch(word)}
+    marks = {word for word in words if word in _VERSION_WORDS or _ALTERED.fullmatch(word)}
+    return marks | {stem for stem in _VERSION_STEMS if any(stem in word for word in words)}
 
 
 def substitute_order(candidates, video_id, title, expected_ms, channel=''):
@@ -348,12 +356,14 @@ def substitute_order(candidates, video_id, title, expected_ms, channel=''):
     if not wanted:
         return []
     version = version_marks(wanted)
+    backing = bool(_BACKING_CHANNEL.search(channel))
     kept = []
     for candidate in candidates:
         words = set(title_words(candidate.title))
         gap = abs(candidate.duration_ms - expected_ms)
         if (candidate.video_id == video_id or gap > SUBSTITUTE_LENGTH_TOLERANCE_SEC * 1000
-                or version_marks(words) != version):
+                or version_marks(words) != version
+                or bool(_BACKING_CHANNEL.search(candidate.channel)) != backing):
             continue
         known = words.union(title_words(candidate.channel))
         if sum(word in known for word in wanted) < SUBSTITUTE_TITLE_OVERLAP * len(wanted):
