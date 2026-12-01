@@ -73,7 +73,12 @@ Lavalink(OAuth + remoteCipher) 다운로드 → MP3 변환 → 기존 Redis 큐 
   - 곡 검색 결과(`POST .../tracks/search`)는 고를 때 구별할 수 있게 영상 제목 그대로 보여 줍니다.
   - 곡 검색은 세 곳에 있고 응답이 같습니다: 방송 중 신청곡(`POST /api/stations/{id}/tracks/search`, 로그인),
     방송 만들기의 첫 노래(`POST /api/tracks/search`, 게스트 제외), 게시판 글의 듣고 싶은 곡(`POST /api/board/tracks/search`, 게스트 포함).
-    게시판 글은 고른 후보의 `url`을 `songRequestUrl`로 저장합니다. 검색에는 호출 수 제한이 없습니다.
+    게시판 글은 고른 후보의 `url`을 `songRequestUrl`로 저장합니다.
+  - **검색 한도**: 사용자당 60초에 10번입니다(`app/music.py`의 `SEARCH_LIMIT`·`SEARCH_WINDOW_SEC`). 세 곳이 한도를 함께 쓰고,
+    넘으면 검색하지 않고 429 `{"detail": {"code": "search_limit"}}`와 `Retry-After`를 돌려줍니다.
+    검색은 서버 IP로 YouTube에 나가므로, 몰려서 서버가 막히면 방송의 곡 받기까지 막히기 때문입니다.
+    DJ 선곡과 대체 영상 검색은 세지 않습니다. 횟수는 프로세스 메모리에 있어 재시작하면 지워집니다.
+    게스트는 새로 입장하면 새 사용자라 이 한도를 다시 받습니다 — 접속지(IP)별 한도는 두지 않았습니다.
 
 ### PowerShell 호출
 

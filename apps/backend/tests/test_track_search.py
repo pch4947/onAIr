@@ -8,6 +8,7 @@ import httpx
 from app.auth import get_current_user
 from app.config import Settings
 from app.main import create_app
+from app import music
 from app.music import search_candidates, TrackSearchInput
 from app.station_runtime import default_runtime
 
@@ -128,6 +129,54 @@ class SearchApiTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[get_current_user] = lambda: {'id': 'writer', 'kind': 'guest'}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
             self.assertEqual((await client.post('/api/board/tracks/search', json={'query': 'song'})).status_code, 503)
+
+    async def test_searches_are_limited_per_user_across_all_three_searches(self):
+        app = create_app(Settings('127.0.0.1', 3000, lavalink_password='internal-test'))
+        app.state.redis = SimpleNamespace(get=AsyncMock(return_value=json.dumps(dict(owner_id='owner', status='started'))))
+        app.state.runtimes = {'st_local_dev': SimpleNamespace()}
+        upstream = AsyncMock()
+        upstream.__aenter__.return_value = upstream
+        upstream.get.return_value = httpx.Response(200, json={'loadType': 'search', 'data': [track()]})
+        paths = ['/api/board/tracks/search', '/api/tracks/search', '/api/stations/st_local_dev/tracks/search']
+        who = {'id': 'one', 'kind': 'member'}
+        app.dependency_overrides[get_current_user] = lambda: who
+        clock = [1000.0]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
+            with patch('app.music.httpx.AsyncClient', return_value=upstream), \
+                    patch('app.music.station_runtime', return_value=SimpleNamespace()), \
+                    patch('app.music.time.monotonic', side_effect=lambda: clock[0]):
+                for index in range(music.SEARCH_LIMIT):
+                    clock[0] += 1
+                    response = await client.post(paths[index % 3], json={'query': 'song'})
+                    self.assertEqual(response.status_code, 200, index)
+                # 한도를 넘으면 세 곳 모두 검색하지 않고 거절한다
+                for path in paths:
+                    response = await client.post(path, json={'query': 'song'})
+                    self.assertEqual((response.status_code, response.json()['detail']['code']), (429, 'search_limit'))
+                    self.assertGreaterEqual(int(response.headers['Retry-After']), 1)
+                self.assertEqual(upstream.get.await_count, music.SEARCH_LIMIT)
+                # 다른 사용자는 따로 센다
+                who = {'id': 'two', 'kind': 'guest'}
+                self.assertEqual((await client.post(paths[0], json={'query': 'song'})).status_code, 200)
+                # 창이 지나면 다시 된다. 거절된 요청은 세지 않는다
+                who = {'id': 'one', 'kind': 'member'}
+                clock[0] += music.SEARCH_WINDOW_SEC - music.SEARCH_LIMIT + 2
+                self.assertEqual((await client.post(paths[0], json={'query': 'song'})).status_code, 200)
+                self.assertEqual((await client.post(paths[0], json={'query': 'song'})).status_code, 429)
+                # 잘못된 검색어(422)는 세지 않는다
+                who = {'id': 'three', 'kind': 'member'}
+                for _ in range(music.SEARCH_LIMIT + 2):
+                    self.assertEqual((await client.post(paths[0], json={'query': ' '})).status_code, 422)
+                self.assertEqual((await client.post(paths[0], json={'query': 'song'})).status_code, 200)
+
+    def test_old_search_records_are_swept(self):
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+        with patch('app.music.time.monotonic', return_value=0.0):
+            for index in range(music.SEARCH_GUARD_SWEEP + 1):
+                music.limit_searches(request, {'id': f'guest-{index}'})
+        with patch('app.music.time.monotonic', return_value=music.SEARCH_WINDOW_SEC + 1):
+            music.limit_searches(request, {'id': 'new'})
+        self.assertEqual(list(request.app.state.search_guard), ['new'])
 
     async def test_search_before_a_broadcast_is_unavailable_without_the_search_service(self):
         app = create_app(Settings('127.0.0.1', 3000))

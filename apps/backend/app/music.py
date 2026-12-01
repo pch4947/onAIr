@@ -84,6 +84,31 @@ def search_candidates(payload, max_seconds, limit=3):
     return result
 
 
+# 곡 검색 한도: 검색은 서버 IP로 YouTube에 나간다. 몰리면 YouTube가 서버를 막을 수 있고 그러면 방송의 곡 받기도 막힌다.
+# 사용자별로 센다 — 검색 세 곳(방송 중 신청곡, 첫 노래, 게시판)이 한도를 함께 쓴다. DJ 선곡과 대체 영상 검색은 세지 않는다.
+SEARCH_LIMIT = 10
+SEARCH_WINDOW_SEC = 60.0
+SEARCH_GUARD_SWEEP = 1000  # 기억하는 사용자가 이만큼 넘으면 창이 지난 기록을 치운다 (게스트는 들어올 때마다 새 사용자다)
+
+
+def limit_searches(request, user):
+    """이 사용자의 최근 검색 횟수를 세고, 한도를 넘었으면 검색하지 않고 429. 프로세스 메모리에 둔다 (worker 1개)."""
+    recent = getattr(request.app.state, 'search_guard', None)
+    if recent is None:
+        recent = request.app.state.search_guard = {}
+    now = time.monotonic()
+    if len(recent) > SEARCH_GUARD_SWEEP:
+        for key in [key for key, times in recent.items() if now - times[-1] > SEARCH_WINDOW_SEC]:
+            del recent[key]
+    times = recent.setdefault(str(user['id']), [])
+    times[:] = [at for at in times if now - at <= SEARCH_WINDOW_SEC]
+    if len(times) >= SEARCH_LIMIT:
+        wait = max(1, int(SEARCH_WINDOW_SEC - (now - times[0])) + 1)
+        raise HTTPException(429, {'code': 'search_limit', 'message': 'Too many searches; retry later'},
+                            headers={'Retry-After': str(wait)})
+    times.append(now)
+
+
 async def search_youtube(settings, query, limit=3):
     """YouTube 검색 — 신청곡 검색과 DJ 선곡(dj_picks.py)이 함께 쓴다. 실패하면 HTTPException(502·503·504)."""
     if not settings.lavalink_password:
@@ -144,7 +169,7 @@ async def track_access(station_id: str, request: Request, user: User):
 
 
 @router.post('/{station_id}/tracks/search', response_model=TrackSearchResult,
-    responses={401: {'description': 'Login required'},
+    responses={401: {'description': 'Login required'}, 429: {'description': 'Too many searches'},
                503: {'description': 'Search service unavailable'}, 504: {'description': 'Search timed out'}})
 async def search_tracks(station_id: str, body: TrackSearchInput, request: Request, user: User):
     """Search YouTube only; return up to three finite videos without downloading or enqueueing."""
@@ -158,6 +183,7 @@ async def search_tracks(station_id: str, body: TrackSearchInput, request: Reques
         station = json.loads(raw)
         if station['status'] != 'started':
             raise HTTPException(409, 'Station must be started')
+        limit_searches(request, user)
         return TrackSearchResult(candidates=await search_youtube(settings, body.query))
     except (httpx.TimeoutException, TimeoutError):
         raise HTTPException(504, 'Search timed out') from None
@@ -169,6 +195,7 @@ async def search_tracks(station_id: str, body: TrackSearchInput, request: Reques
 
 @search_router.post('/search', response_model=TrackSearchResult,
     responses={401: {'description': 'Login required'}, 403: {'description': 'Guests cannot create broadcasts'},
+               429: {'description': 'Too many searches'},
                503: {'description': 'Search service unavailable'}, 504: {'description': 'Search timed out'}})
 async def search_before_broadcast(body: TrackSearchInput, request: Request,
                                   host: Annotated[dict, Depends(get_broadcast_host)]):
@@ -176,6 +203,7 @@ async def search_before_broadcast(body: TrackSearchInput, request: Request,
 
     방송을 만들 수 있는 계정만 쓴다(게스트 403). 응답은 방송별 검색과 같고, 고른 후보의 url을 first_song_url로 보낸다.
     """
+    limit_searches(request, host)
     return TrackSearchResult(candidates=await search_youtube(request.app.state.settings, body.query))
 
 
