@@ -1,4 +1,5 @@
 import { getAccessToken } from '@/shared/authToken'
+import type { TrackCandidate } from '@/routes/listen/trackClient'
 import type {
   AuthResponse,
   AuthUser,
@@ -323,6 +324,21 @@ export async function getBoardPost(postId: string): Promise<BoardPost> {
   }
   const { post } = (await res.json()) as { post: BoardPost }
   return post
+}
+
+/** 게시판 글의 듣고 싶은 곡을 제목으로 찾는다. 고른 후보의 url을 songRequestUrl로 보낸다. */
+export async function searchBoardSong(query: string, signal?: AbortSignal): Promise<TrackCandidate[]> {
+  const res = await fetch(`${API_BASE}/api/board/tracks/search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAccessToken() ?? ''}` },
+    body: JSON.stringify({ query }),
+    signal,
+  })
+  if (!res.ok) {
+    throw new Error(`POST /api/board/tracks/search failed: ${res.status}`)
+  }
+  const { candidates } = (await res.json()) as { candidates: TrackCandidate[] }
+  return candidates
 }
 
 export async function createBoardPost(input: {

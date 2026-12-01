@@ -1,14 +1,18 @@
 // 05_Board_새 글 작성
 
 import { useState } from 'react'
-import { createBoardPost } from '@/shared/api'
+import { createBoardPost, searchBoardSong } from '@/shared/api'
+import { FirstSongField } from '@/routes/station-create/FirstSongField'
+import { EMPTY_FIRST_SONG, firstSongError, firstSongUrl } from '@/routes/station-create/firstSong'
 
 const fieldLabelClass = 'text-[13px] font-medium text-label'
 const textInputClass =
   'h-10 w-full rounded-lg border border-field-border bg-field-bg px-3.5 text-base text-text placeholder:text-field-placeholder md:text-[13px]'
 const errorTextClass = 'block text-xs text-danger'
 
-const URL_PATTERN = /^https?:\/\/\S+$/
+const songHint = (selected: boolean) => (selected
+  ? '고른 곡의 유튜브 링크가 글에 함께 올라가요.'
+  : '유튜브 링크를 붙이거나, 가수와 곡 제목으로 검색해서 고를 수 있어요.')
 
 interface NewPostModalProps {
   onClose: () => void
@@ -18,7 +22,7 @@ interface NewPostModalProps {
 export function NewPostModal({ onClose, onCreated }: NewPostModalProps) {
   const [title, setTitle] = useState('')
   const [story, setStory] = useState('')
-  const [songRequestUrl, setSongRequestUrl] = useState('')
+  const [song, setSong] = useState(EMPTY_FIRST_SONG)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -28,9 +32,9 @@ export function NewPostModal({ onClose, onCreated }: NewPostModalProps) {
     const nextErrors: Record<string, string> = {}
     if (!title.trim()) nextErrors.title = '제목을 입력해주세요'
     if (!story.trim()) nextErrors.story = '사연을 입력해주세요'
-    if (songRequestUrl.trim() && !URL_PATTERN.test(songRequestUrl.trim())) {
-      nextErrors.songRequestUrl = 'http(s)로 시작하는 링크를 입력해주세요'
-    }
+    // 검색어만 적고 고르지 않았으면 올리지 않는다 — 검색어가 링크 자리에 들어가지 않게
+    const songError = firstSongError(song, '검색한 뒤 듣고 싶은 곡의 영상을 골라주세요')
+    if (songError) nextErrors.songRequestUrl = songError
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
 
@@ -40,7 +44,7 @@ export function NewPostModal({ onClose, onCreated }: NewPostModalProps) {
       await createBoardPost({
         title: title.trim(),
         body: story.trim(),
-        songRequestUrl: songRequestUrl.trim() || undefined,
+        songRequestUrl: firstSongUrl(song) ?? undefined,
       })
       onCreated()
     } catch {
@@ -88,17 +92,19 @@ export function NewPostModal({ onClose, onCreated }: NewPostModalProps) {
           <span className={errorTextClass}>{errors.story || ' '}</span>
         </label>
 
-        <label className="flex flex-col gap-1.5">
-          <span className={fieldLabelClass}>🎵 듣고 싶은 곡 (선택, YouTube 링크)</span>
-          <input
-            type="text"
-            value={songRequestUrl}
-            onChange={(event) => setSongRequestUrl(event.target.value)}
-            placeholder="https://youtube.com/watch?v=..."
-            className={textInputClass}
-          />
-          <span className={errorTextClass}>{errors.songRequestUrl || ' '}</span>
-        </label>
+        <FirstSongField
+          id="board-song"
+          label="🎵 듣고 싶은 곡 (선택, YouTube 링크 또는 검색어)"
+          legend="검색 결과 · 듣고 싶은 곡의 영상을 골라주세요"
+          hint={songHint}
+          search={searchBoardSong}
+          value={song}
+          onChange={(next) => {
+            setSong(next)
+            if (errors.songRequestUrl) setErrors(({ songRequestUrl: _cleared, ...rest }) => rest)
+          }}
+          error={errors.songRequestUrl}
+        />
 
         {submitError && <p className="text-xs text-danger">{submitError}</p>}
 
