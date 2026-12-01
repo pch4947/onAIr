@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getNotifications, markNotificationRead } from '@/shared/api'
 import { getNotificationPath } from '@/shared/notificationLink'
+import { useBatchedToasts } from '@/shared/useBatchedToasts'
 import { useCurrentUser } from '@/shared/useCurrentUser'
 import { BoardIcon, ChevronRightIcon, FlaskIcon, HomeIcon, SettingsIcon, UserIcon } from '@/app/icons'
 import type { NotificationItem } from '@/shared/types'
@@ -11,38 +12,62 @@ import type { ComponentType } from 'react'
 const TOAST_DURATION_MS = 5000
 const TOAST_TRANSITION_MS = 200
 
+// 화면에 띄우는 알림 하나. 여러 알림을 묶은 것은 notificationId가 없다
+interface ToastItem {
+  id: string
+  title: string
+  description: string
+  path: string
+  notificationId?: string
+}
+
+const toToast = (item: NotificationItem): ToastItem => ({
+  id: item.id, title: item.title, description: item.description, path: getNotificationPath(item), notificationId: item.id,
+})
+
+// 알림 목록은 최신순이다 — 묶을 때는 가장 최근 것을 앞에 보인다
+const mergeToasts = (items: ToastItem[]): ToastItem => ({
+  id: `batch-${items[0].id}`,
+  title: `새 알림 ${items.length}개가 왔어요`,
+  description: `${items[0].description} 외 ${items.length - 1}개`,
+  path: '/mypage/notifications',
+})
+
 interface NotificationToastProps {
-  notification: NotificationItem
+  toast: ToastItem
   onClick: () => void
   onExpire: () => void
 }
 
-function NotificationToast({ notification, onClick, onExpire }: NotificationToastProps) {
+function NotificationToast({ toast, onClick, onExpire }: NotificationToastProps) {
   const [visible, setVisible] = useState(false)
 
   useEffect(() => {
     const show = requestAnimationFrame(() => setVisible(true))
     const hide = window.setTimeout(() => setVisible(false), TOAST_DURATION_MS - TOAST_TRANSITION_MS)
+    // 지우는 것은 타이머로 한다 — 애니메이션이 끝나는 이벤트에 맡기면, 사라지는 시점이 그려지기 전에 지나간 알림이
+    // 그 이벤트를 받지 못해 화면에 계속 남는다
+    const expire = window.setTimeout(onExpire, TOAST_DURATION_MS)
     return () => {
       cancelAnimationFrame(show)
       window.clearTimeout(hide)
+      window.clearTimeout(expire)
     }
+    // 처음 뜰 때 한 번만 시간을 잰다 — onExpire는 부모가 그릴 때마다 새로 만든다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return (
     <button
       type="button"
       onClick={onClick}
-      onTransitionEnd={() => {
-        if (!visible) onExpire()
-      }}
       className={
         (visible ? 'translate-y-0 opacity-100' : '-translate-y-2 opacity-0') +
         ' flex flex-col gap-1 rounded-md border border-primary-soft-border bg-primary-soft px-4 py-3.5 text-left shadow-md transition-all duration-200 ease-out'
       }
     >
-      <p className="text-sm font-semibold text-[#1a1a1f]">{notification.title}</p>
-      <p className="text-xs text-text-muted">{notification.description}</p>
+      <p className="text-sm font-semibold text-[#1a1a1f]">{toast.title}</p>
+      <p className="text-xs text-text-muted">{toast.description}</p>
     </button>
   )
 }
@@ -78,7 +103,7 @@ export function Sidebar({ active, hideMobileNav = false }: SidebarProps) {
   const queryClient = useQueryClient()
   const { data: user } = useCurrentUser()
   const name = user?.name ?? ''
-  const [toasts, setToasts] = useState<NotificationItem[]>([])
+  const { toasts, push: pushToasts, dismiss: dismissToast } = useBatchedToasts(mergeToasts)
   const seenIds = useRef<Set<string> | null>(null)
   const notificationsQuery = useQuery({
     queryKey: ['notifications-unread'],
@@ -99,10 +124,9 @@ export function Sidebar({ active, hideMobileNav = false }: SidebarProps) {
     const fresh = notifications.filter((item) => item.isUnread && !seenIds.current!.has(item.id))
     if (fresh.length === 0) return
     fresh.forEach((item) => seenIds.current!.add(item.id))
-    setToasts((prev) => [...prev, ...fresh])
-  }, [notificationsQuery.data])
+    pushToasts(fresh.map(toToast))
+  }, [notificationsQuery.data, pushToasts])
 
-  const dismissToast = (id: string) => setToasts((prev) => prev.filter((toast) => toast.id !== id))
   // 모바일에서 설정은 마이페이지 안에서 들어가는 화면이라 하단 탭은 마이페이지를 선택으로 보인다
   const mobileActive: NavKey | undefined = active === 'settings' ? 'mypage' : active
 
@@ -122,13 +146,16 @@ export function Sidebar({ active, hideMobileNav = false }: SidebarProps) {
     </button>
   )
 
-  const handleToastClick = (notification: NotificationItem) => {
-    dismissToast(notification.id)
-    // 읽음 처리가 끝나면 안 읽은 알림 수를 바로 맞춘다 — 다음 5초 조회까지 배지가 그대로 남지 않게 (#366)
-    markNotificationRead(notification.id)
-      .then(() => queryClient.invalidateQueries({ queryKey: ['notifications-unread'] }))
-      .catch(() => {})
-    navigate(getNotificationPath(notification))
+  const handleToastClick = (toast: ToastItem) => {
+    dismissToast(toast.id)
+    // 읽음 처리가 끝나면 안 읽은 알림 수를 바로 맞춘다 — 다음 5초 조회까지 배지가 그대로 남지 않게 (#366).
+    // 여러 개를 묶은 알림은 알림 목록으로 보내기만 한다
+    if (toast.notificationId) {
+      markNotificationRead(toast.notificationId)
+        .then(() => queryClient.invalidateQueries({ queryKey: ['notifications-unread'] }))
+        .catch(() => {})
+    }
+    navigate(toast.path)
   }
 
   return (
@@ -137,7 +164,7 @@ export function Sidebar({ active, hideMobileNav = false }: SidebarProps) {
         {toasts.map((toast) => (
           <NotificationToast
             key={toast.id}
-            notification={toast}
+            toast={toast}
             onClick={() => handleToastClick(toast)}
             onExpire={() => dismissToast(toast.id)}
           />
