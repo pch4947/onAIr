@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from ..corners.run import CornerRun, MaterialSources, PlannedStep, Thread
-from ..corners.steps import BLOCK_STEP, STEP_KINDS
+from ..corners.steps import BLOCK_STEP, STEP_KINDS, spoken_name
 from ..domain import (
     ABOUT_SELF,
     QUOTE_LEVEL,
@@ -1349,13 +1349,34 @@ class Scheduler:
         나오므로(T-007) 다양하게 쓰라고 시키지 않고 예시를 돌린다. 여러 건을 받는 멘트에는 다음 꼴도 함께 준다.
         """
         rules = self.chat_rules
-        if not material.quotes or not rules.quote_rotation:
+        if not material.quotes:
             return
         n = self._quote_ments
         self._quote_ments += 1
-        said, asks = rules.quote_forms, rules.ask_forms
-        other = said[(n + 1) % len(said)] if len(said) > 1 else None
-        material.extra["quote_forms"] = (said[n % len(said)], other, asks[n % len(asks)])
+        if rules.quote_rotation:
+            said, asks = rules.quote_forms, rules.ask_forms
+            other = said[(n + 1) % len(said)] if len(said) > 1 else None
+            material.extra["quote_forms"] = (said[n % len(said)], other, asks[n % len(asks)])
+        self._call_by_name(material, n)
+
+    def _call_by_name(self, material: Material, n: int) -> None:
+        """채팅을 받는 멘트 quote_name_every번에 한 번은 닉네임을 부르며 받는다 (#399).
+
+        질문의 답을 골라 받는 멘트에는 넣지 않는다 — 후보 여섯 건 가운데 골라 받으므로 글과 이름이 엇갈릴 수 있다.
+        닉네임은 L0를 통과한 값만 들어와 있다. 소리 내어 부를 수 있고(steps.spoken_name) L2에 걸리지 않는 것만 부른다.
+        받는 채팅 가운데 부를 수 없는 닉네임이 하나라도 있으면 이 멘트는 부르지 않는다 — 섞어 받으면 "닉네임 없는 분은"이
+        대본에 나온다 (T-027).
+        """
+        every = self.chat_rules.quote_name_every
+        if not every or (n + 1) % every or material.extra.get("optional_quotes"):
+            return
+        names = {q.request_id: name for q in material.quotes
+                 if (name := spoken_name(q.nickname)) and self._violates(name) is None}
+        if len(names) < len(material.quotes):
+            return
+        forms = self.chat_rules.name_forms
+        material.extra["quote_names"] = names
+        material.extra["quote_name"] = forms[(n // every) % len(forms)]
 
     def _mood_ready(self, chat_mode, step_kind: str, with_feature: bool = False) -> bool:
         """지금 이 단계에 반응 분위기를 전할 수 있다 — 반응이 와 있고 코너 계약·참여 강도·간격이 허용한다.

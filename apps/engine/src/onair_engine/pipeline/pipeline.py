@@ -126,7 +126,7 @@ def attributed(script: str) -> bool:
     return _ATTRIBUTION.search(script) is not None
 
 
-def quoted(chat: str, script: str) -> bool:
+def quoted(chat: str, script: str, name: str | None = None) -> bool:
     """대본에 채팅이 인용됐는가 (CORNER_DESIGN 5.1절 — 넣었으면 반드시 인용한다, 빠졌으면 되돌린다).
 
     글자가 절반 넘게 겹치거나, 청취자의 말이라고 밝히면서 풀어 말했으면 인용이다. 답만 하고
@@ -134,7 +134,8 @@ def quoted(chat: str, script: str) -> bool:
     """
     if quote_match(chat, script) >= QUOTE_MATCH:
         return True
-    return attributed(script) and quote_match(chat, script, without_address=True) >= PARAPHRASE_MATCH
+    named = bool(name) and name in script  # 닉네임을 불러 누구의 말인지 밝혔다 (#399)
+    return (named or attributed(script)) and quote_match(chat, script, without_address=True) >= PARAPHRASE_MATCH
 
 _WORD = re.compile(r"[가-힣]{2,}")
 _MENTION_STEMS = 2
@@ -558,7 +559,8 @@ class GenerationPipeline:
         """인용 검사 하나 — 판정과 함께 채팅·대본·일치 비율을 남긴다. 누락이 LLM이 건너뛴 것인지
         풀어 말한 것을 검사가 못 알아본 것인지는 대본을 읽어야 갈린다 (ENGINE_TUNING_LOG O-001)."""
         match = quote_match(chat, script)
-        ok = quoted(chat, script) if kind in ("chat", "candidate") else match >= QUOTE_MATCH  # 낭독은 풀어 말하면 안 된다
+        name = (job.material.extra.get("quote_names") or {}).get(request_ref)
+        ok = quoted(chat, script, name) if kind in ("chat", "candidate") else match >= QUOTE_MATCH  # 낭독은 풀어 말하면 안 된다
         if not ok and kind == "candidate":  # 고른 글을 풀어서 받았으면 받은 것이다 — 되돌리면 또 받는다
             ok = mentioned(chat, script, job.material.extra.get("asked") or "")
         result = "ok" if ok else "unpicked" if kind == "candidate" else "missing"
