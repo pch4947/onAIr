@@ -1,25 +1,34 @@
 // 내 채팅·사연·신청곡이 방송에 나간 순간을 잡아 화면 알림으로 만든다 (#324). 설정에서 끌 수 있다
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
+import { useBatchedToasts } from '@/shared/useBatchedToasts'
 import type { RequestRecord } from '@/shared/types'
 
 const TOAST_MS = 4000
 // v2 채팅·사연은 reflected, 신청곡과 v1은 곡·멘트가 끝까지 나간 played
 const AIRED = new Set(['reflected', 'played'])
 
-const TITLE: Record<RequestRecord['kind'], string> = {
-  story: '내 채팅이 방송에 나왔어요',
-  message: '내 사연이 방송에 나왔어요',
-  song_request: '내 신청곡이 방송에 나왔어요',
-}
+const NOUN: Record<RequestRecord['kind'], string> = { story: '채팅', message: '사연', song_request: '신청곡' }
 
 export interface AiredToast {
   id: string
   title: string
   detail: string
+  kind?: RequestRecord['kind']
+}
+
+// 한 멘트가 내 채팅 여러 건을 함께 읽으면 알림도 한꺼번에 생긴다 — 쌓지 않고 하나로 묶는다
+const mergeAired = (items: AiredToast[]): AiredToast => {
+  const kinds = new Set(items.map((item) => item.kind))
+  const noun = kinds.size === 1 && items[0].kind ? NOUN[items[0].kind] : '요청'
+  return {
+    id: items.map((item) => item.id).join('+'),
+    title: `내 ${noun} ${items.length}개가 방송에 나왔어요`,
+    detail: `${items[0].detail} 외 ${items.length - 1}개`,
+  }
 }
 
 export function useAiredToasts(requests: RequestRecord[] | undefined, enabled: boolean) {
-  const [toasts, setToasts] = useState<AiredToast[]>([])
+  const { toasts, push, dismiss } = useBatchedToasts(mergeAired)
   const seen = useRef<Map<string, string> | null>(null)
 
   useEffect(() => {
@@ -30,20 +39,20 @@ export function useAiredToasts(requests: RequestRecord[] | undefined, enabled: b
     if (!previous || !enabled) return
     const fresh = requests.filter((item) =>
       item.mine && AIRED.has(item.status) && !AIRED.has(previous.get(item.id) ?? ''))
-    if (!fresh.length) return
-    setToasts((prev) => [...prev, ...fresh.map((item) => ({
+    push(fresh.map((item) => ({
       id: `${item.id}-${item.status}`,
-      title: TITLE[item.kind] ?? '내 요청이 방송에 나왔어요',
+      title: `내 ${NOUN[item.kind] ?? '요청'}이 방송에 나왔어요`,
       detail: item.kind === 'song_request' && item.trackTitle ? item.trackTitle : item.prompt,
-    }))])
-  }, [requests, enabled])
+      kind: item.kind,
+    })))
+  }, [requests, enabled, push])
 
+  // 먼저 뜬 것부터 하나씩 지운다
   useEffect(() => {
     if (!toasts.length) return
-    const timer = setTimeout(() => setToasts((prev) => prev.slice(1)), TOAST_MS)
+    const timer = setTimeout(() => dismiss(toasts[0].id), TOAST_MS)
     return () => clearTimeout(timer)
-  }, [toasts])
+  }, [toasts, dismiss])
 
-  const dismiss = (id: string) => setToasts((prev) => prev.filter((toast) => toast.id !== id))
   return { toasts, dismiss }
 }
