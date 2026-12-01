@@ -24,7 +24,9 @@ def readable_enough(body: str) -> bool:
 RECENCY = "recency"
 RELEVANCE = "relevance"
 DIVERSITY = "diversity"
-CRITERIA = (RECENCY, RELEVANCE, DIVERSITY)
+# 온 순서대로 — 일반 방의 기준이다 (2026-12-01 결정). 나머지 셋은 실험용 방의 조건으로 남긴다 (RQ-A)
+ARRIVAL = "arrival"
+CRITERIA = (RECENCY, RELEVANCE, DIVERSITY, ARRIVAL)
 
 
 @dataclass
@@ -102,4 +104,6 @@ class QuoteSelector:
             return (len(keywords(req.body) & topic_words), req.received_at)
         if self.criterion == DIVERSITY:
             return (-self._quoted_counts.get(req.requester_ref, 0), req.received_at)
+        if self.criterion == ARRIVAL:
+            return (-req.received_at,)
         return (req.received_at,)

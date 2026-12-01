@@ -84,7 +84,7 @@ _ROUTES = {"pool": "채팅 후보", "inbox": "문자 받은편지함", "song_req
 _CORNER_EVENTS = {"enter": "코너 진입", "exit": "코너 종료", "skip": "코너 건너뜀",
                   "fallback": "코너 대체", "length": "코너 멘트 길이",
                   "hold": "곡 건너뜀"}
-_CRITERIA = {"recency": "최신순", "relevance": "주제 관련", "diversity": "다양성"}
+_CRITERIA = {"recency": "최신순", "relevance": "주제 관련", "diversity": "다양성", "arrival": "온 순서"}
 _EXCERPT = 40
 
 
