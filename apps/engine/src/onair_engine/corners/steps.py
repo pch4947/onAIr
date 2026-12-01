@@ -564,6 +564,61 @@ def _text_read(m: Material) -> str:
             + data_block(STORY, f"닉네임: {msg.get('nickname', '익명')}\n{msg['body']}"))
 
 
+# 긴 사연 (CORNER_DESIGN 5.3절, #401) — 사연 보내기는 1000자까지 받는다. 다 읽으면 한 멘트가 3분 가까이 되므로
+# 실제 라디오처럼 앞머리만 그대로 읽고 나머지는 간추린다. 문장 수는 숫자로 적지 않는다 — 그대로 읽는 문장이
+# 한두 개 더 들어가, 평가 도구의 문장 수 검사(checks.sentence_limit)에 걸 기준이 아니다. 길이는 초로 본다
+# 닉네임을 먼저 알리게 순서를 적는다 — 적지 않으면 "안녕하세요! 저 진짜 오랜만에…"처럼 사연부터 읽기 시작해
+# DJ의 말처럼 들리는 멘트가 나온다(180건 중 7건).
+# "길게 이어 쓴 사연이면 첫 한두 마디에서 끊는다"는 넣지 않는다 — 마침표 없는 사연에서 120자를 읽는 일은 줄지만,
+# 문장이 멀쩡한 긴 첫 문장을 "작년 이맘때."처럼 중간에서 끊는다(열 번 중 다섯 번) (T-029)
+LONG_STEP = "text_long"
+LONG_MARKER = "긴 사연을"
+# '저'를 빼고 옮기면 누구의 일인지가 바뀐다 — "아빠가 제가 일하는 식당 앞까지 왔다가"를 열 번 중 여섯 번
+# "아빠가 일하는 식당 앞까지 왔다가"로 간추렸다. 밝히라고만 하면 닉네임을 문장마다 부른다(네 번 넘게 부른 멘트가
+# 3%에서 17%로) — 그래서 횟수를 함께 적는다. "달라지는 곳에서만 밝히고 그 밖에는 닉네임을 되풀이하지 않는다"로
+# 쓰면 닉네임은 줄지만 뜻이 다시 바뀐다(스무 번 중 열네 번). (ENGINE_TUNING_LOG T-029)
+LONG_WHO_RULE = ("사연의 '저'·'제'가 가리키는 사람과 물건은 누구의 것인지 밝혀 옮긴다 — 빼고 옮기면 "
+                 "누구의 일인지가 달라진다. 다만 닉네임은 멘트 전체에서 세 번까지만 부른다.")
+
+
+def _text_long(m: Material) -> str:
+    msg = m.items[0]
+    return (f"청취자가 보낸 {LONG_MARKER} 소개하는 멘트를 작성하라. 사연을 다 읽지는 않는다. "
+            "먼저 누가 보냈는지 닉네임으로 알린다. "
+            "이어서 사연의 첫 한두 문장을 고치거나 줄이지 말고 적힌 그대로 읽는다. "
+            "그다음 나머지는 무슨 일이 있었고 보낸 분의 마음이 어떤지 핵심만 두 문장 안팎으로 간추려 전한다. "
+            f"간추릴 때 사연에 없는 내용을 덧붙이거나 뜻을 바꾸지 않는다. {LONG_WHO_RULE} "
+            "끝으로 DJ의 이야기를 한두 문장 덧붙인다.\n"
+            + data_block(STORY, f"닉네임: {msg.get('nickname', '익명')}\n{msg['body']}"))
+
+
+# 긴 사연의 낭독 검사가 보는 앞부분 — DJ가 그대로 읽는 "첫 한두 문장"에 반드시 드는 글이다.
+# 어디까지 읽을지는 대본을 쓰는 쪽이 정하므로, 검사는 어떻게 끊어 읽어도 들어 있어야 할 만큼만 본다
+_HEAD_SPLIT = re.compile(r"(?<=[.?!…~])\s+|\s*\n+\s*")
+HEAD_MIN_CHARS = 12  # [임시값] 첫 문장이 이보다 짧으면("안녕하세요.") 둘째 문장까지 본다
+HEAD_MAX_CHARS = 40  # [임시값] 마침표 없이 이어 쓴 사연은 첫 문장이 곧 전체다 — 앞의 이만큼만 본다
+
+
+def read_head(body: str) -> str:
+    """긴 사연에서 대본에 그대로 들어가야 할 앞부분."""
+    sentences = [s for s in _HEAD_SPLIT.split(body.strip()) if s]
+    head = sentences[0] if sentences else body.strip()
+    if len(head) < HEAD_MIN_CHARS and len(sentences) > 1:
+        head = f"{head} {sentences[1]}"
+    return head[:HEAD_MAX_CHARS].rstrip()
+
+
+def message_step(body: str, whole_chars: int) -> tuple[str, str]:
+    """문자 한 건을 읽을 단계와, 대본에 그대로 들어가야 할 글 (Material.must_read).
+
+    짧은 글은 전체를 낭독한다. whole_chars를 넘으면 앞부분만 읽고 간추린다 — 낭독 검사도 앞부분만 본다.
+    전체를 보면 간추린 대본이 낭독 누락으로 판정돼 사연이 되돌아가고 한 번 더 읽힌다.
+    """
+    if len(body) > whole_chars:
+        return LONG_STEP, read_head(body)
+    return "text_read", body
+
+
 # DJ 대 청취자 코너 (CORNER_DESIGN 7.6절, #279) — 항목은 라운드의 지금 상태다 (inputs/votes.py view)
 # DJ의 선택은 결과를 공개하는 멘트에서만 밝힌다. 그 전에 새면 청취자가 따라 고른다
 HIDE_PICK_RULE = "DJ가 어느 쪽을 골랐는지는 아직 밝히지 않고, 짐작할 수 있는 말도 하지 않는다."
@@ -708,6 +763,8 @@ STEP_KINDS: dict[str, StepKind] = {
     SONG_BACK: StepKind(SONG_BACK_MARKER, _song_back, (10, 35), quotable=True),
     "story": StepKind("사연을 읽고", _story, (20, 60), quotable=True),
     "text_read": StepKind("짧은 문자를", _text_read, (8, 25)),
+    # 편성 설정에는 없다 — 문자가 길면 편성 관리자가 text_read 자리에서 이 단계로 바꾼다 (message_step)
+    LONG_STEP: StepKind(LONG_MARKER, _text_long, (20, 60)),
     "game_ask": StepKind("투표를 권하는", _game_ask, (10, 30)),
     "game_talk": StepKind("투표를 기다리며", _game_talk, (10, 30), quotable=True),
     "game_reveal": StepKind("투표 결과를 공개", _game_reveal, (15, 40)),
