@@ -5,7 +5,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getVoices, switchFormat, switchPersona } from '@/routes/station-create/api'
 import { StationApiError } from '@/routes/station-create/client'
 import { cornerLabel, skippableCorners } from '@/routes/test/corners'
-import { FORMAT_SWITCH, PERSONA_PRESETS, presetVoice } from '@/routes/test/presets'
+import { FORMAT_SWITCH, PERSONA_PRESETS, presetVoice, SWITCHABLE_FORMATS } from '@/routes/test/presets'
+import type { SwitchableFormat } from '@/routes/test/presets'
 import { TEST_STATION_KEY, testStationQuery } from '@/routes/test/testStation'
 import {
   describeEvent, describeInputChange, describePolicy, type LogEntry,
@@ -50,6 +51,9 @@ export function TestPanel({ state }: { state: BroadcastStateResponse }) {
   const cache = useQueryClient()
   const stationQuery = useQuery(testStationQuery(stationId))
   const format = state.stationFormat ?? stationQuery.data?.config?.format ?? 'talk'
+  // 바꿀 수 있는 형식만 보인다(뉴스 폐지, #404). 폐지 전에 연 뉴스 방이면 지금 형식으로만 함께 보인다
+  const formatChoices: StationFormat[] = (SWITCHABLE_FORMATS as StationFormat[]).includes(format)
+    ? SWITCHABLE_FORMATS : [...SWITCHABLE_FORMATS, format]
   const corners = skippableCorners(format, stationQuery.data?.config?.corners)
   // 방송 상태가 주기적으로 갱신되므로 전환 결과를 바로 반영한다
   const djName = state.djName ?? stationQuery.data?.config?.persona?.dj_name
@@ -142,7 +146,7 @@ export function TestPanel({ state }: { state: BroadcastStateResponse }) {
     ? '방송 중일 때만 바꿀 수 있어요.' : '페르소나 전환 요청을 보내지 못했어요.'
 
   const formatMutation = useMutation({
-    mutationFn: (next: StationFormat) => switchFormat(stationId, FORMAT_SWITCH[next]),
+    mutationFn: (next: SwitchableFormat) => switchFormat(stationId, FORMAT_SWITCH[next]),
     onSuccess: ({ format: next, discarded }) => {
       push([{
         id: `format-${Date.now()}`, at: Date.now() / 1000, tone: 'control',
@@ -211,10 +215,10 @@ export function TestPanel({ state }: { state: BroadcastStateResponse }) {
             aria-label="스테이션"
             value={format}
             disabled={!started || formatMutation.isPending}
-            onChange={(event) => formatMutation.mutate(event.target.value as StationFormat)}
+            onChange={(event) => formatMutation.mutate(event.target.value as SwitchableFormat)}
             className={selectClass}
           >
-            {(Object.keys(FORMAT_LABEL) as StationFormat[]).map((key) => <option key={key} value={key}>{FORMAT_LABEL[key]}</option>)}
+            {formatChoices.map((key) => <option key={key} value={key}>{FORMAT_LABEL[key]}</option>)}
           </select>
         </label>
       </div>
@@ -268,13 +272,13 @@ export function TestPanel({ state }: { state: BroadcastStateResponse }) {
 
         <div className="flex flex-wrap items-center gap-1.5">
           <h2 className="shrink-0 text-xs font-semibold text-text">스테이션</h2>
-          {(Object.keys(FORMAT_LABEL) as StationFormat[]).map((key) => (
+          {formatChoices.map((key) => (
             <button
               key={key}
               type="button"
               aria-pressed={key === format}
               disabled={!started || key === format || formatMutation.isPending}
-              onClick={() => formatMutation.mutate(key)}
+              onClick={() => formatMutation.mutate(key as SwitchableFormat)}
               className={chipClass(key === format)}
             >
               {FORMAT_LABEL[key]}

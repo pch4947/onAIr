@@ -1,12 +1,13 @@
 // 테스트 페이지 프리셋
 import type { NewsSection, Persona, StationFormat, TalkCorner } from '@/shared/types'
 
-// 테스트 화면의 "테스트 방송 시작하기"로 여는 방송. 고를 수 있는 최대 3개 코너를 넣어 모든 토크 코너 버튼이 순환 안에 있게 한다
+// 테스트 화면의 "테스트 방송 시작하기"로 여는 방송. 고를 수 있는 최대 3개 코너를 넣어 모든 토크 코너 버튼이 순환 안에 있게 한다.
+// 'DJ 대 청취자'는 폐지해 넣지 않는다 (#404)
 export const TEST_STATION = {
   // 홈 목록·내 방송·다시듣기에서 빠지는 어드민 테스트 방송 (#306)
   test: true,
   format: 'talk' as StationFormat,
-  corners: ['topic_talk', 'story_corner', 'dj_vs_listeners'] as TalkCorner[],
+  corners: ['topic_talk', 'story_corner', 'text_corner'] as TalkCorner[],
   broadcastMinutes: 30,
 }
 
@@ -16,10 +17,14 @@ export interface FormatOptions {
   newsSections?: NewsSection[]
 }
 
-// 스테이션 버튼이 보내는 형식. 토크로 돌아오면 처음 코너 그대로, 뉴스는 데모 문서의 IT·경제 (docs/DEMO_SCENARIO.md 6:00)
-export const FORMAT_SWITCH: Record<StationFormat, FormatOptions> = {
+// 스테이션 버튼으로 바꿀 수 있는 형식. 뉴스는 폐지해 뺐다 (#404) — 되살리려면 여기와 FORMAT_SWITCH에
+// news: { format: 'news', newsSections: ['it', 'economy'] }를 다시 넣는다
+export type SwitchableFormat = 'talk' | 'music'
+export const SWITCHABLE_FORMATS: SwitchableFormat[] = ['talk', 'music']
+
+// 스테이션 버튼이 보내는 형식. 토크로 돌아오면 처음 코너 그대로
+export const FORMAT_SWITCH: Record<SwitchableFormat, FormatOptions> = {
   talk: { format: 'talk', corners: TEST_STATION.corners },
-  news: { format: 'news', newsSections: ['it', 'economy'] },
   music: { format: 'music' },
 }
 

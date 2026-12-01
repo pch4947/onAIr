@@ -1,13 +1,14 @@
 // 00b_Main_방송 시작하기 — 형식 선택 단계 (이슈 #102, docs/CORNER_DESIGN.md 8절)
-// 형식 3종만 고르고, 형식별 세부 선택지는 이어지는 PersonaFormStep(방송 시작하기) 안에서 보여준다.
+// 형식만 고르고, 형식별 세부 선택지는 이어지는 PersonaFormStep(방송 시작하기) 안에서 보여준다.
 
 import { useState } from 'react'
 import type { StationFormat } from '@/shared/types'
 
+// 뉴스 형식은 폐지했다 (#404, 2026-12-01) — 고를 수 없게만 했다. 되살리려면 이 목록에 다시 넣는다:
+// { value: 'news', label: '뉴스', description: '분야별 소식을 전하는 방송이에요 (청취자 채팅은 반영하지 않아요)' }
 const FORMAT_OPTIONS: { value: StationFormat; label: string; description: string }[] = [
   { value: 'music', label: '음악', description: '곡 소개와 신청곡 위주로 흘러가는 방송이에요' },
   { value: 'talk', label: '사연토크', description: '사연·문자·주제 토크 등 청취자 참여가 중심이에요' },
-  { value: 'news', label: '뉴스', description: '분야별 소식을 전하는 방송이에요 (청취자 채팅은 반영하지 않아요)' },
 ]
 
 interface FormatSelectStepProps {
