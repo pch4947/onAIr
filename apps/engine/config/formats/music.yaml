@@ -20,3 +20,13 @@ corners:
       - kind: music_intro
         items: track
     contract: {chat: quote, song_request: feature}
+
+  # 곡 구간의 끝 — 방금 나간 곡을 알리고, 그 곡 동안 온 채팅을 받고, 그 곡 얘기를 한다 (CORNER_DESIGN 7.7.3절, #407).
+  # 클락의 순환에는 넣지 않는다. chat_rules.song_segments가 켜져 있으면 곡이 끝날 때마다 편성 관리자가 끼워 넣는다 —
+  # 곡이 이어지는 형식이라 채팅을 받는 자리가 곡 마무리 하나다
+  song_back:
+    title: 방금 들은 곡
+    budget_sec: [10, 45]
+    steps:
+      - kind: song_back
+    contract: {chat: quote}

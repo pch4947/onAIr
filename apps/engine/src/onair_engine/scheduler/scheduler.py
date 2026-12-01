@@ -21,9 +21,18 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from ..corners.run import CornerRun, MaterialSources, PlannedStep, Thread
-from ..corners.steps import BLOCK_STEP, STEP_KINDS, message_step
+from ..corners.steps import (
+    ASK_SONG,
+    ASK_TOPIC,
+    BLOCK_STEP,
+    SONG_BACK,
+    STEP_KINDS,
+    message_step,
+    spoken_name,
+)
 from ..domain import (
     ABOUT_SELF,
+    ABOUT_SONG,
     QUOTE_LEVEL,
     TONE_COMPLAINT,
     TONE_JOKE,
@@ -148,6 +157,7 @@ class Asked:
     at: float
     anchor_id: str | None = None  # 질문을 던진 곡 소개의 앵커 — 그 곡이 끝나는 때를 타임라인에서 찾는다
     corner: str | None = None  # 질문이 나온 이야기 코너 — 곡 뒤에 다른 코너가 올 차례면 이 코너가 먼저 답을 받는다
+    kind: str = ASK_TOPIC  # 주제 질문은 곡 뒤의 주제 이야기가, 곡에 대한 질문은 곡 마무리가 받는다 (7.7.3절)
 
 
 def time_context(now: float, started_at: float) -> str:
@@ -246,6 +256,11 @@ class Scheduler:
         self._song_before: tuple[str, float] | None = None  # 그 앞 곡 — 소개가 나가지 못하면 여기로 되돌린다
         # 방송에 나가는 곡의 (앵커, 소개를 만든 때) — 첫 곡부터 차례대로. 지난 곡 때 온 채팅을 가린다 (_chat_since)
         self._songs: list[tuple[str, float]] = []
+        # 곡 구간 (CORNER_DESIGN 7.7.3절, #407) — 곡이 끝나면 곡 마무리가 먼저 온다
+        self._wrap_owed: tuple[dict, Anchor] | None = None  # 마무리할 곡과 그 앵커 — 곡 소개를 만들 때 잡는다
+        self._wrapping: tuple[dict, Anchor] | None = None  # 지금 곡 마무리 코너가 다루는 곡
+        self._segment_since: float | None = None  # 지금 구간이 시작된 때 — 그 전에 온 채팅은 받지 않는다
+        self._wrap_at: float | None = None  # 주제 질문의 답을 받을 때까지 미뤄 둔 경계 (곡 마무리를 만든 때)
         self._questions: list[str] = []  # 오늘 던진 질문들 — 같은 것을 또 묻지 않게 곡 소개에 알려 준다
         # 백엔드가 알리는 재생 시작 시각은 청취자가 듣는 시각이다(방송 지연만큼 뒤). 알림을 받은 때와의 차이가 그 지연이다
         self._air_delay_sec = 0.0
@@ -308,6 +323,11 @@ class Scheduler:
         self._last_track: dict | None = None  # 마지막으로 소개한 곡 — 곡 뒤 첫 멘트가 받는다
         self._song_returns = 0  # 곡 뒤에 말을 이은 횟수 — 방금 나간 곡을 알려 주는 간격(back_announce_every)을 센다
         self._quiet_visits = 0  # 조용한 동안 한 번에 쓴 진입 수 — 몇 번에 한 번은 곡 이야기로 쉬어 간다
+
+    @property
+    def segments(self) -> bool:
+        """방송을 곡 구간과 이야기 구간으로 나눈다 — 설정이 켜져 있고 형식에 곡 마무리 코너가 있다 (7.7.3절)."""
+        return self.chat_rules.song_segments and SONG_BACK in self.fmt.corners
 
     @property
     def inflight(self) -> int:
@@ -670,7 +690,7 @@ class Scheduler:
         while True:
             if self._run is None:
                 if self._forced is None:
-                    self._forced = self._answer_corner()
+                    self._forced = self._wrap_corner() or self._answer_corner()
                 if self._forced is not None:  # 운영자가 고른 코너 — 못 들어가면 원래 순환으로 이어진다
                     entry, self._forced = self._admit(self._forced, forced=True), None
                 else:
@@ -684,7 +704,12 @@ class Scheduler:
                         return _WAIT
                     continue
                 self._skip_logged.clear()
-                self._note_entry(entry.corner)
+                # 곡 마무리는 곡 구간의 일부다 — 곡 사이의 말 코너로 세지 않고, 앞뒤 코너의 기억도 건드리지 않는다
+                wrap = entry.corner.corner_type == SONG_BACK
+                if wrap:
+                    self._wrapping, self._wrap_owed = self._wrap_owed, None
+                else:
+                    self._note_entry(entry.corner)
                 self.sources.inbox.begin_corner()
                 if entry.corner.corner_type == _TEXT_CORNER:
                     self._previewed = False
@@ -698,11 +723,14 @@ class Scheduler:
                                       continues=not plays_song and self._last_talk_corner == corner_type,
                                       after_song=not plays_song and self._song_since_talk)
                 self._entered[corner_type] = self._entered.get(corner_type, 0) + 1
-                self._corner_before, self._corner_now = self._corner_now, corner_type
-                if plays_song:
-                    self._song_since_talk = True
+                if wrap:  # 곡 뒤는 곡 마무리가 받았다 — 다음 코너는 곡 뒤를 잇는 자리가 아니다
+                    self._song_since_talk = False
                 else:
-                    self._last_talk_corner, self._song_since_talk = corner_type, False
+                    self._corner_before, self._corner_now = self._corner_now, corner_type
+                    if plays_song:
+                        self._song_since_talk = True
+                    else:
+                        self._last_talk_corner, self._song_since_talk = corner_type, False
                 self.telemetry.log_corner(entry.corner.corner_type, entry.label, "enter",
                                           self._produced_ms, entry.corner.title)
             planned = self._run.next_step()
@@ -850,6 +878,7 @@ class Scheduler:
         self._sem = asyncio.Semaphore(self.max_concurrent)
         self._steer_pending = False
         self._ask_pending = False
+        self._wrap_owed = self._wrapping = None  # 운영자가 흐름을 바꿨다 — 지난 곡은 마무리하지 않는다
         self.sources.votes.abandon()  # 진행 중인 투표 라운드를 접는다 — 열린 투표의 결과는 받지 않는다
         if self._deferred is not None:  # 만들 때를 기다리던 곡 소개 — 곡을 되돌린다
             self.sources.tracks.put_back(self._deferred.items[0])
@@ -914,6 +943,11 @@ class Scheduler:
             material.extra["first_song"] = self.config.first_song
         elif step.kind == "corner_preview":
             material.extra.update(guide=self.fmt.guide, corners=self.clock.main_titles())
+        elif step.kind == SONG_BACK and self._wrapping is not None:
+            # 곡 마무리 — 이 곡 얘기와 이 곡 동안 온 채팅만 다룬다. 곡에 대한 질문을 던졌으면 그 답을 받는다
+            material.extra["after_song"], material.extra["back_announce"] = self._wrapping[0], True
+            material.extra["song_anchor"] = self._wrapping[1].id
+            self._attach_asked(material, ASK_SONG)
         elif step.kind in _OPENERS:
             block = self._plan_block(corner)
             self._attach_asked(material)
@@ -952,26 +986,45 @@ class Scheduler:
             )
         if step_kind == "talk":
             self._attach_asked(material)
-        material.quotes = self._take_quotes(corner.mode("chat"), step_kind, anchor, material)
+        # 곡 구간으로 나눈 방송의 곡 소개는 채팅을 받지 않는다 — 이야기 동안 온 채팅은 그 이야기에서만 받는다 (7.7.3절)
+        intro = self.segments and step.kind == "music_intro"
+        if not intro:
+            material.quotes = self._take_quotes(corner.mode("chat"), step_kind, anchor, material)
         self._rotate_quote_form(material)
         # 이 뒤에 만드는 멘트는 이 곡이 끝난 뒤에 나간다 — 앞 곡이 끝나기 전에 온 글은 이제 받지 않는다 (_chat_since).
         # 이 곡 소개는 곡 앞에 나가므로 위에서 먼저 고른다. 더미 곡은 실제로 나가지 않아 경계로 세지 않는다
         if step.items == "track" and not (material.track or {}).get("dummy"):
             self._songs.append((anchor.id, time.time()))
             del self._songs[:-3]
+            if intro:  # 이야기 구간이 끝나고 이 곡의 구간이 시작된다 — 곡이 끝나면 곡 마무리가 온다
+                self._segment_since, self._wrap_at = time.time(), None
+                self._wrap_owed = (material.track, anchor)
             await self._expire_inputs(time.time())
         # 반응을 뭉쳐서 전하는 자리는 곡 뒤 첫 멘트 하나다 — 이야기를 새로 여는 자리라 끊을 흐름이 없다.
         # 그 멘트가 질문의 답을 받는 차례면 답만 받는다. 이 자리를 놓친 반응은 받지 않는다 (5.1.5절, T-019)
         if material.extra.get("after_song"):
+            # 주제 질문을 던진 곡의 마무리 — 풀에 그 답이 있다. 곡 감상만 전하고 나머지는 주제 이야기가 받게 둔다
+            held = step.kind == SONG_BACK and self._asked is not None
             if not material.extra.get("asked"):
-                self._take_mood(corner.mode("chat"), step_kind, material)
-            await self._mark_expired(self.pool.drop_moods())
+                self._take_mood(corner.mode("chat"), step_kind, material, only_song=held)
+            if not held:
+                await self._mark_expired(self.pool.drop_moods())
+        if step.kind == SONG_BACK:  # 곡 구간이 끝났다 — 이 곡 동안 온 채팅은 이 멘트가 받았거나 받지 않는다
+            if self._asked is not None:
+                self._wrap_at = time.time()  # 주제 질문의 답을 받은 뒤에 가른다
+            else:
+                self._segment_since = time.time()
+            await self._expire_inputs(time.time())
+        elif self._wrap_at is not None and self._asked is None:  # 주제 질문의 답을 받았다(또는 접었다)
+            self._segment_since, self._wrap_at = self._wrap_at, None
+            await self._expire_inputs(time.time())
         if step_kind == "talk" and material.quotes and self._run is not None and self._run.asked:
             material.extra.setdefault("asked_earlier", self._run.asked)
         # 채팅 한 건을 받는 곡 소개에서는 받고 나서 묻는다. 여러 건이나 반응 분위기까지 받으면 멘트가 너무 길다
         if (step_kind == "music_intro" and len(material.quotes) <= 1 and not material.mood
                 and self._should_ask(material, time.time())):
             material.extra["ask"] = True
+            material.extra["ask_kind"] = self._ask_kind()
             material.extra["ask_corner"] = self._corner_before
             material.extra["asked_before"] = self._questions[-_ASKED_BEFORE:]
             self._ask_pending = True
@@ -983,7 +1036,8 @@ class Scheduler:
         # 답을 받는 멘트는 화제를 바꾸지 않는다 — 후보 가운데 어느 글을 받을지는 대본이 나와야 안다
         if corner.mode("chat") == Mode.STEER and not material.extra.get("optional_quotes"):
             self._mark_steer(material)
-        self._mark_aggregate(corner.mode("chat"), step_kind, material)
+        if step.kind != SONG_BACK:  # 곡 마무리에는 집계 언급이나 문자 코너 예고를 붙이지 않는다 — 그 곡 얘기만 한다
+            self._mark_aggregate(corner.mode("chat"), step_kind, material)
         if block is not None:
             material.extra["material"] = "block"
         return GenerationJob(
@@ -1065,6 +1119,10 @@ class Scheduler:
         먼저 들어와 답을 받는다(_answer_corner).
         """
         track = material.track or {}
+        # 곡에 대한 질문은 곡 마무리만 받는다 — 마무리가 오지 않았으면(운영자가 흐름을 바꿈) 접는다. 두면 다시 묻지 못한다
+        if self._asked is not None and self._asked.kind == ASK_SONG and self._wrap_owed is None and self._wrapping is None:
+            self.telemetry.log_question("dropped", self._asked.text)
+            self._asked = None
         if (not self.intensity.question or self._asked is not None or self._ask_pending
                 or material.feature_ref or track.get("requester_nickname") or track.get("dummy")):
             return False
@@ -1075,7 +1133,24 @@ class Scheduler:
         song_sec = int(track.get("duration_ms") or 0) / 1000
         if self._remaining_sec(now) < song_sec + self.clock.closing_sec() + _ANSWER_ROOM_SEC:
             return False
-        return self._talks(self._corner_before)
+        return self._ask_kind() is not None
+
+    def _wrap_corner(self) -> ClockEntry | None:
+        """소개한 곡이 있으면 다음 차례가 무엇이든 곡 마무리가 먼저 온다 (7.7.3절). 엔딩 곡 뒤에는 없다."""
+        if self._wrap_owed is None or not self.segments:
+            return None
+        return ClockEntry(self.fmt.corner(SONG_BACK))
+
+    def _ask_kind(self) -> str | None:
+        """이번 곡 소개에서 던질 질문의 갈래. 묻지 않을 자리면 None.
+
+        곡 구간으로 나눈 방송은 곡에 대한 질문과 주제 질문을 번갈아 쓴다(사용자 결정 2026-12-01). 주제 질문은
+        물을 거리가 방금 한 이야기라 이야기 코너 바로 뒤에서만 던진다 — 그 차례가 아니면 곡에 대해 묻는다.
+        """
+        talks = self._talks(self._corner_before)
+        if not self.segments:
+            return ASK_TOPIC if talks else None
+        return ASK_TOPIC if talks and len(self._questions) % 2 else ASK_SONG
 
     def _talks(self, corner_type: str | None) -> bool:
         """이야기 단계(talk_point)가 있는 코너."""
@@ -1089,7 +1164,8 @@ class Scheduler:
         질문은 몇 분 뒤에야 돌아온다 (시험 실행 20261119-133632). 클락의 순환은 건드리지 않는다.
         """
         asked = self._asked
-        if (asked is None or asked.corner not in self.fmt.corners or self._talk_comes_next()
+        if (asked is None or asked.kind != ASK_TOPIC or asked.corner not in self.fmt.corners
+                or self._talk_comes_next()
                 or self._question_closed(asked, time.time())):
             return None
         return ClockEntry(self.fmt.corner(asked.corner))
@@ -1156,16 +1232,20 @@ class Scheduler:
         받을 반응이 없으니 기다리지 않는다. 곡이 끝나 가는지는 _waits_for_answers와 같이 본다 (_song_not_ending).
         """
         hold = self._song_hold
-        if hold is None or self._is_quiet(now) or not self._talk_comes_next():
+        wraps = self._wrap_owed is not None and self.segments  # 곡 마무리가 그 곡 동안 온 채팅을 받는다 (7.7.3절)
+        if hold is None or self._is_quiet(now) or not (wraps or self._talk_comes_next()):
             return False
         anchor_id, built_at = hold
         return self._song_not_ending(now, anchor_id, built_at, ctx)
 
-    def _attach_asked(self, material: Material) -> None:
-        """곡 전에 던진 질문이 있으면 이 멘트가 받는다. 너무 오래된 질문은 접는다."""
-        asked, self._asked = self._asked, None
-        if asked is None:
+    def _attach_asked(self, material: Material, kind: str = ASK_TOPIC) -> None:
+        """곡 전에 던진 질문이 있으면 이 멘트가 받는다. 너무 오래된 질문은 접는다.
+
+        kind — 이 멘트가 받는 질문의 갈래. 곡에 대한 질문은 곡 마무리만, 주제 질문은 주제 이야기만 받는다.
+        """
+        if self._asked is None or self._asked.kind != kind:
             return
+        asked, self._asked = self._asked, None
         if self._question_closed(asked, time.time()):
             self.telemetry.log_question("dropped", asked.text)
             return
@@ -1250,6 +1330,9 @@ class Scheduler:
     def _anchor_for(self, planned: PlannedStep) -> Anchor:
         """이 단계가 다루는 것. 곡 소개와 그 곡은 같은 앵커다. 접착 문구는 앵커를 바꾸지 않는다."""
         source, items = planned.step.items, planned.items
+        if planned.step.kind == SONG_BACK and self._wrapping is not None:  # 곡 마무리는 그 곡의 앵커를 잇는다
+            self._last_anchor = self._wrapping[1]
+            return self._last_anchor
         if source == "track" and items:
             track = items[0]
             anchor = self.timeline.new_anchor(
@@ -1274,6 +1357,8 @@ class Scheduler:
         읽지 않는 편이 낫다 (2026-12-01 청취, #392). 곡 뒤에 읽는 글은 그 앞 곡이 끝난 뒤에 온 것만이다.
         앞 곡의 소개가 아직 제출되지 않아 끝나는 때를 모르면 그 소개를 만든 때로 본다.
         """
+        if self.segments:  # 곡 구간으로 나눈 방송 — 지금 구간이 시작된 뒤에 온 글만 받는다 (7.7.3절)
+            return self._segment_since
         if len(self._songs) < 2:
             return None
         anchor_id, built_at = self._songs[-2]
@@ -1303,8 +1388,18 @@ class Scheduler:
 
     def _quote_ready(self, chat_mode, step_kind: str, with_feature: bool = False) -> bool:
         """지금 이 단계에 채팅을 인용할 수 있다 — 풀에 채팅이 있고 계약·참여 강도·인용 간격이 허용한다."""
-        return (bool(self.pool.quotable()) and self._may_quote(chat_mode, step_kind, with_feature)
+        return (bool(self._candidates(step_kind)) and self._may_quote(chat_mode, step_kind, with_feature)
                 and time.time() - self._last_quote_at >= self.intensity.quote_gap_sec)
+
+    def _candidates(self, step_kind: str) -> list[ListenerRequest]:
+        """이 단계가 한 건씩 받을 수 있는 채팅. 곡 마무리는 곡 감상도 한 건씩 받는다 (7.7.3절).
+
+        주제 질문을 던진 곡의 마무리는 곡 감상만 받는다 — 나머지는 답 후보라 그 뒤의 주제 이야기가 받는다.
+        """
+        if step_kind != SONG_BACK:
+            return self.pool.quotable()
+        chats = self.pool.quotable(song=True)
+        return [c for c in chats if c.about == ABOUT_SONG] if self._asked is not None else chats
 
     def _take_quotes(self, chat_mode, step_kind: str, anchor: Anchor,
                      material: Material) -> list[ListenerRequest]:
@@ -1313,7 +1408,7 @@ class Scheduler:
         with_feature = bool(material.feature_ref)
         asked_at = material.extra.get("asked_at")
         # 답은 질문에 기대는 글이다 — 한 건씩 받을 때를 놓친 글(분위기로만 전할 글)도 답 후보로는 본다
-        replies = (self.pool.answerable(asked_at)
+        replies = (self.pool.answerable(asked_at, song=step_kind == SONG_BACK)
                    if asked_at and self._contract_version >= 2 and self._may_quote(chat_mode, step_kind, with_feature)
                    else [])
         if not replies and not self._quote_ready(chat_mode, step_kind, with_feature):
@@ -1321,7 +1416,7 @@ class Scheduler:
         limit = self._quote_limit(with_feature, step_kind)
         now = time.time()
         topic_words = anchor.keywords | keywords(material.topic)
-        candidates, last_requester = self.pool.quotable(), self._last_requester
+        candidates, last_requester = self._candidates(step_kind), self._last_requester
         if replies and limit:
             # 질문을 던진 뒤에 온 글을 후보로 넉넉히 주고, 답인 것만 대본이 골라 받는다 (steps.ANSWER_QUOTE_RULE).
             # 먼저 와 있던 글은 다음 멘트가 받는다 — 가리지 않았을 때는 답을 두고 그 글들을 받았다 (20261119-133632).
@@ -1349,29 +1444,54 @@ class Scheduler:
         나오므로(T-007) 다양하게 쓰라고 시키지 않고 예시를 돌린다. 여러 건을 받는 멘트에는 다음 꼴도 함께 준다.
         """
         rules = self.chat_rules
-        if not material.quotes or not rules.quote_rotation:
+        if not material.quotes:
             return
         n = self._quote_ments
         self._quote_ments += 1
-        said, asks = rules.quote_forms, rules.ask_forms
-        other = said[(n + 1) % len(said)] if len(said) > 1 else None
-        material.extra["quote_forms"] = (said[n % len(said)], other, asks[n % len(asks)])
+        if rules.quote_rotation:
+            said, asks = rules.quote_forms, rules.ask_forms
+            other = said[(n + 1) % len(said)] if len(said) > 1 else None
+            material.extra["quote_forms"] = (said[n % len(said)], other, asks[n % len(asks)])
+        self._call_by_name(material, n)
 
-    def _mood_ready(self, chat_mode, step_kind: str, with_feature: bool = False) -> bool:
+    def _call_by_name(self, material: Material, n: int) -> None:
+        """채팅을 받는 멘트 quote_name_every번에 한 번은 닉네임을 부르며 받는다 (#399).
+
+        질문의 답을 골라 받는 멘트에는 넣지 않는다 — 후보 여섯 건 가운데 골라 받으므로 글과 이름이 엇갈릴 수 있다.
+        닉네임은 L0를 통과한 값만 들어와 있다. 소리 내어 부를 수 있고(steps.spoken_name) L2에 걸리지 않는 것만 부른다.
+        받는 채팅 가운데 부를 수 없는 닉네임이 하나라도 있으면 이 멘트는 부르지 않는다 — 섞어 받으면 "닉네임 없는 분은"이
+        대본에 나온다 (T-027).
+        """
+        every = self.chat_rules.quote_name_every
+        if not every or (n + 1) % every or material.extra.get("optional_quotes"):
+            return
+        names = {q.request_id: name for q in material.quotes
+                 if (name := spoken_name(q.nickname)) and self._violates(name) is None}
+        if len(names) < len(material.quotes):
+            return
+        forms = self.chat_rules.name_forms
+        material.extra["quote_names"] = names
+        material.extra["quote_name"] = forms[(n // every) % len(forms)]
+
+    def _mood_ready(self, chat_mode, step_kind: str, with_feature: bool = False,
+                    only_song: bool = False) -> bool:
         """지금 이 단계에 반응 분위기를 전할 수 있다 — 반응이 와 있고 코너 계약·참여 강도·간격이 허용한다.
 
         주 소재(사연·신청곡)가 있는 멘트에는 붙이지 않는다 — 그 멘트는 그 청취자의 것이다.
         """
-        return (bool(self.pool.reactions()) and chat_mode in QUOTABLE and STEP_KINDS[step_kind].quotable
+        return (bool(self.pool.reactions(only_song)) and chat_mode in QUOTABLE and STEP_KINDS[step_kind].quotable
                 and not with_feature and self.intensity.quote_limit > 0
                 and time.time() - self._last_mood_at >= self.chat_rules.mood_gap_sec)
 
-    def _take_mood(self, chat_mode, step_kind: str, material: Material) -> None:
-        """와 있는 반응을 모두 이 멘트에 싣는다 — 한 건씩 인용하지 않고 분위기로 전한다 (CORNER_DESIGN 5.1.3절)."""
-        if not self._mood_ready(chat_mode, step_kind, bool(material.feature_ref)):
+    def _take_mood(self, chat_mode, step_kind: str, material: Material, only_song: bool = False) -> None:
+        """와 있는 반응을 모두 이 멘트에 싣는다 — 한 건씩 인용하지 않고 분위기로 전한다 (CORNER_DESIGN 5.1.3절).
+
+        only_song이면 곡 감상만 싣는다.
+        """
+        if not self._mood_ready(chat_mode, step_kind, bool(material.feature_ref), only_song):
             return
         self._last_mood_at = time.time()
-        material.mood = self.pool.reactions()
+        material.mood = self.pool.reactions(only_song)
         for req in material.mood:
             self.pool.remove(req)
 
@@ -1559,7 +1679,8 @@ class Scheduler:
         question = question_of(getattr(self.pipeline, "script_of", lambda _id: None)(segment_id) or "")
         if question:
             self._asked = Asked(segment_id, question, time.time(), job.anchor.id if job.anchor else None,
-                                job.material.extra.get("ask_corner"))
+                                job.material.extra.get("ask_corner"),
+                                job.material.extra.get("ask_kind") or ASK_TOPIC)
             self._questions.append(question)
             self.telemetry.log_question("asked", question)
 
@@ -1578,6 +1699,14 @@ class Scheduler:
         """나가지 않게 된 곡은 채팅을 가르는 경계로 세지 않는다 (_chat_since)."""
         if job is not None and job.material.track and job.anchor is not None:
             self._songs = [song for song in self._songs if song[0] != job.anchor.id]
+            if self._wrap_owed is not None and self._wrap_owed[1].id == job.anchor.id:
+                self._wrap_owed = None  # 나가지 않은 곡은 마무리하지 않는다
+
+    def _orphan_wrap(self, job: GenerationJob | None) -> bool:
+        """곡 마무리인데 그 곡이 나가지 않게 됐다 — 조용한 방송은 곡 소개와 함께 미리 만들어 두므로, 소개가 거부되면
+        나가지 않은 곡을 "방금 들으신 곡"이라고 하게 된다."""
+        anchor_id = job.material.extra.get("song_anchor") if job is not None else None
+        return anchor_id is not None and all(song[0] != anchor_id for song in self._songs)
 
     def _put_back_track(self, job: GenerationJob) -> None:
         """곡 소개 멘트가 나가지 못했다 — 소개하려던 곡을 다음 곡 소개 차례로 돌린다 (#216)."""
@@ -1706,14 +1835,17 @@ class Scheduler:
             while self._next_pub in self._ready:
                 ready, ms, seg_anchor, seg_job = self._ready.pop(self._next_pub)
                 self._next_pub += 1
-                if ready is not None:
+                if ready is not None and self._orphan_wrap(seg_job):
+                    await self._take_back(ready, seg_job)
+                elif ready is not None:
                     await self._publish(ready, ms, seg_anchor, seg_job)
 
     async def _announce_corner(self, sub: SegmentSubmission) -> None:
         """코너 첫 세그먼트 제출 전에 알린다. 백엔드가 그 세그먼트 재생 시작에 화면을 바꾼다 (계약 10.7절)."""
         corner = self.fmt.corners.get(sub.corner_type)
+        # 곡 마무리는 곡 구간의 일부다 — 화면의 코너 안내를 바꾸지 않는다 (7.7.3절)
         if (not self._emit_corner_changed or corner is None or sub.kind == SegmentKind.FILLER
-                or sub.corner_type == self._announced_corner):
+                or sub.corner_type == self._announced_corner or sub.corner_type == SONG_BACK):
             return
         self._announced_corner = sub.corner_type
         self._announced_segment = sub.id

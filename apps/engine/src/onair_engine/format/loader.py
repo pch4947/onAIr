@@ -45,8 +45,11 @@ def _load(name: str, formats_dir: str) -> FormatSpec:
 
 
 def _reachable(own: dict, corners: dict) -> set[str]:
-    """형식 파일이 가리키는 코너 — 오프닝·엔딩·순환·호스트 후보·대체 코너(연쇄)와 filler."""
-    names = {own.get("opening", "opening"), own.get("closing", "closing"), "filler",
+    """형식 파일이 가리키는 코너 — 오프닝·엔딩·순환·호스트 후보·대체 코너(연쇄)와 filler.
+
+    곡 마무리(song_back)는 순환에 없지만 편성 관리자가 곡이 끝날 때마다 끼워 넣는다 (CORNER_DESIGN 7.7.3절).
+    """
+    names = {own.get("opening", "opening"), own.get("closing", "closing"), "filler", "song_back",
              *own.get("host_corners", []), *own.get("default_main", [])}
     if own.get("entry_corner"):
         names.add(own["entry_corner"])

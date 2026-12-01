@@ -47,6 +47,32 @@ _QUOTE_RULE = ("아래 청취자 채팅을 짧게 인용하고 한 문장으로 
                "질문을 옮길 때는 무엇을 두고 묻는지(음식이나 곡의 이름)를 빼지 않는다. "
                "문장 끝은 DJ의 말투로 맺는다. 닉네임이나 아이디는 말하지 않는다.")
 QUOTE_RULE = _QUOTE_RULE.format(said=SAID_FORM, asked=ASKED_FORM)
+# 닉네임을 부르며 받는 멘트 (#399) — 채팅을 받는 멘트 몇 번에 한 번이다 (chat_rules.quote_name_every).
+# 닉네임은 외부 텍스트라 지시문에 넣지 않고 채팅 블록에 글과 함께 적는다. 꼴의 ○○ 자리가 닉네임이다.
+# 받는 채팅 모두에 부를 닉네임이 있을 때만 쓴다 — 한 건에만 있을 때 "닉네임이 적히지 않은 채팅은 …처럼 받는다"고
+# 했더니 "닉네임 없는 분은 …라고 하셨네요", "이름 없이 올라온 질문은"이라고 했다 (작은 확인 40번 중 여러 번, T-027)
+_NAMED_QUOTE_RULE = ("아래 청취자 채팅을 짧게 인용하고 한 문장으로 반응한다. 채팅 앞에는 보낸 청취자의 닉네임이 "
+                     "'닉네임 님의 채팅:' 꼴로 적혀 있다. 이번에는 '{named}'처럼 닉네임을 불러 누구의 말인지 밝힌다. "
+                     "닉네임은 적힌 그대로 부른다 — 바꾸거나 줄이거나 지어내지 않고, 다른 채팅의 닉네임과 섞지 않는다. "
+                     "채팅이 질문이면 누가 물었는지부터 말하고 짧게 답한다. "
+                     "질문을 옮길 때는 무엇을 두고 묻는지(음식이나 곡의 이름)를 빼지 않는다. "
+                     "문장 끝은 DJ의 말투로 맺는다. 아이디는 말하지 않는다.")
+NAME_FORM = "○○ 님이 ~라고"
+_NAME_CHARS = re.compile(r"[0-9A-Za-z가-힣 ]+")
+_NAME_LETTERS = re.compile(r"[A-Za-z가-힣]")
+_NAME_MAX_CHARS = 16
+
+
+def spoken_name(nickname: str | None) -> str | None:
+    """방송에서 소리 내어 부를 수 있는 닉네임이면 그 이름, 아니면 None.
+
+    익명, 글자가 둘도 안 되는 것('ㅇㅇ', '123'), 기호가 든 것('user_1234'), 긴 것은 부르지 않는다 — 읽는 소리가 어색하다.
+    """
+    name = " ".join((nickname or "").split())
+    if (not name or name == ANONYMOUS or len(name) > _NAME_MAX_CHARS or not _NAME_CHARS.fullmatch(name)
+            or len(_NAME_LETTERS.findall(name)) < 2 or sum(c.isdigit() for c in name) > 3):
+        return None
+    return name
 # 한 멘트에서 여러 건을 받을 때 건마다 같은 말로 밝히면 "~라고 하신 분, … ~라고 하신 분, …"이 된다
 VARY_FORM_RULE = "여러 건을 받을 때는 건마다 밝히는 말을 달리한다 — 다음 건은 '{other}'처럼 밝힌다."
 # 다음 멘트가 이 채팅을 화제로 이어 간다 (CORNER_DESIGN 5.2절). 예전에는 "이 얘기를 조금 더 해 보겠다"고 말하게
@@ -127,6 +153,13 @@ ASK_RULE = (f"이번에는 {ASK_MARKER}, 청취자에게 가벼운 질문을 하
             "DJ의 말투로 한 문장에 담는다 — 이 지시문의 글귀를 그대로 옮기지 않는다. 그 뒤에 곡을 소개하며 "
             "멘트를 끝낸다. 질문과 안내는 위의 문장 수 제한에 넣지 않는다.")
 ASK_AFTER_QUOTE_RULE = "채팅 인용을 먼저 마치고 그 뒤에 묻는다."
+# 곡에 대한 질문 (#407) — 곡 구간에서는 그 곡 얘기만 한다. 답은 곡이 끝난 뒤 곡 마무리가 받는다 (7.7.3절).
+# 주제 질문(ASK_RULE)과 번갈아 쓴다. 곡을 아직 듣지 않은 청취자가 곡을 들으며 답할 수 있는 것을 묻게 한다
+ASK_SONG_RULE = (f"이번에는 {ASK_MARKER}, 청취자에게 이 곡을 두고 가벼운 질문을 하나 던진다. 곡을 들으며 답할 수 있는 것을 "
+                 "묻는다 — 이 곡을 들으면 떠오르는 장면이나 기억, 이 곡이 어울리는 때 같은 것이다. 오늘의 주제를 묻지 않는다. "
+                 "길게 쓰지 않아도 답할 수 있는 질문으로 하고, 질문 문장은 물음표로 끝낸다. 이어서, 곡을 듣는 동안 답을 채팅으로 "
+                 "보내 달라는 것과 곡이 끝나면 읽겠다는 것을 DJ의 말투로 한 문장에 담는다 — 이 지시문의 글귀를 그대로 "
+                 "옮기지 않는다. 그 뒤에 곡을 소개하며 멘트를 끝낸다. 질문과 안내는 위의 문장 수 제한에 넣지 않는다.")
 ASK_NEW_RULE = "아래 이미 던진 질문과 겹치지 않는 것을 묻는다."
 # 되짚지 않고 답부터 말하면 불쑥 시작한 것처럼 들린다("손끝이 먼저 따뜻해지는 편이에요.") — 첫 문장을 정해 준다
 ASKED_RULE = ("곡이 나가기 전에 DJ는 아래 질문을 청취자에게 던지고, 곡이 끝나면 답을 읽겠다고 했다. "
@@ -194,6 +227,19 @@ SOFT_QUESTION_RULE = ("청취자의 대답을 기다리는 질문은 하지 않�
 # 이야기 덩어리 — 곡 사이 말을 한 번에 쓴다. 문단 하나가 세그먼트 하나로 합성된다 (pipeline._write_block)
 BLOCK_STEP = "talk_block"
 BLOCK_MARKER = "이야기 한 덩어리"
+# 곡 구간 (2026-12-01 결정, #407, CORNER_DESIGN 7.7.3절) — 곡이 끝나면 곡 마무리가 그 곡 얘기와 그 곡 동안 온 채팅만 다룬다.
+# 주제 이야기는 그 뒤에 따로 잇는다. 예전에는 곡 뒤 첫 멘트 하나가 곡 알림·반응·주제 이야기를 이어서 했다
+SONG_BACK = "song_back"  # 단계 유형이자 코너 이름
+SONG_BACK_MARKER = "방금 나간 곡 이야기"
+ASK_SONG, ASK_TOPIC = "song", "topic"  # 곡 앞 질문의 갈래 — 곡에 대한 질문은 곡 마무리가, 주제 질문은 주제 이야기가 받는다
+SONG_BACK_ANNOUNCE_RULE = ("첫 문장은 방금 나간 곡이 무엇이었는지 알려 주는 말이다 — 아래 방금 나간 곡의 제목과 가수를 넣어 "
+                           "DJ의 말투로 짧게 말한다. 곡을 알려 주는 문장은 위의 문장 수 제한에 넣지 않는다.")
+SONG_BACK_CHAT_RULE = "청취자의 채팅이나 반응을 받을 것이 있으면 곡을 알려 준 바로 다음에 받고, 그 뒤에 곡 이야기를 한다."
+# 말끝 예시와 느낌을 나타내는 낱말의 예는 넣지 않는다 — 넣으면 곡마다 그 말이 나온다 (T-007)
+SONG_TALK_RULE = ("이 곡을 듣고 떠오른 것을 한두 문장으로 말한다 — 곡의 분위기, 이 곡이 어울리는 시간이나 장면 같은 것이다. "
+                  "수상·발매 시기·일화처럼 확인할 수 없는 사실은 말하지 않고, 가사를 옮겨 읽지 않는다. "
+                  "이 멘트에서는 이 곡 이야기만 한다 — 오늘의 주제나 다른 이야기로 넘어가지 않고, 다음 순서를 예고하지 않는다. "
+                  "새로 인사하거나 돌아왔다고 말하지 않고, 청취자에게 질문하지 않는다.")
 # 엔딩 곡 뒤에는 멘트가 없다 — 물어도, 채팅을 청해도 받을 자리가 없다. 엔딩 곡을 소개하며 감상을 채팅으로 보내 달라고
 # 했다 (2026-12-01 청취, #392). 앞에 나간 곡 소개의 "곡 듣는 동안 채팅으로 보내 주세요"가 직전 멘트 맥락에 남아 있어 따라 한다
 # 묻기로 한 곡 소개(ASK_RULE)가 아니면 묻지 않는다 — 엔진은 그 질문을 모르므로 곡 뒤에 답을 받는 멘트가 없다 (#392)
@@ -479,15 +525,28 @@ def _music_intro(m: Material) -> str:
             text += " 아래 고른 까닭을 참고해 왜 골랐는지 한마디 곁들인다. 까닭에 없는 사실을 지어내지 않는다."
             blocks += "\n" + data_block(PICK_WHY, why)
     if m.extra.get("ask"):  # 곡 앞에서 묻고 곡 뒤에 답을 받는다 (7.7.2절)
-        text += f" {ASK_RULE}"
+        song = m.extra.get("ask_kind") == ASK_SONG  # 그 곡에 대한 질문 — 곡 마무리가 답을 받는다 (7.7.3절)
+        text += f" {ASK_SONG_RULE if song else ASK_RULE}"
         if m.quotes:
             text += f" {ASK_AFTER_QUOTE_RULE}"
-        if m.topic:
+        if m.topic and not song:
             blocks += "\n" + data_block(TOPIC, m.topic)
         if before := m.extra.get("asked_before"):
             text += f" {ASK_NEW_RULE}"
             blocks += "\n" + data_block(ASKED_BEFORE, "\n".join(f"- {q}" for q in before))
     return text + "\n" + blocks
+
+
+def _song_back(m: Material) -> str:
+    """곡 마무리 — 방금 나간 곡을 알리고, 그 곡 동안 온 채팅을 받고, 그 곡 얘기를 한다. 주제로 넘어가지 않는다."""
+    track = m.extra.get("after_song") or m.track
+    assert track is not None
+    text = f"곡이 끝난 자리에서 {SONG_BACK_MARKER}를 하는 멘트를 3문장 이내로 작성하라."
+    if announces_song(m):  # 곡에 대한 질문으로 돌아오는 멘트는 답부터 받는다 — 곡 알림까지 붙으면 첫머리가 길다
+        text += f" {SONG_BACK_ANNOUNCE_RULE}"
+        if m.quotes or m.mood:
+            text += f" {SONG_BACK_CHAT_RULE}"
+    return f"{text} {SONG_TALK_RULE}\n" + data_block(PREV_TRACK, track_line(track))
 
 
 def _story(m: Material) -> str:
@@ -511,13 +570,13 @@ def _text_read(m: Material) -> str:
 # 닉네임을 먼저 알리게 순서를 적는다 — 적지 않으면 "안녕하세요! 저 진짜 오랜만에…"처럼 사연부터 읽기 시작해
 # DJ의 말처럼 들리는 멘트가 나온다(180건 중 7건).
 # "길게 이어 쓴 사연이면 첫 한두 마디에서 끊는다"는 넣지 않는다 — 마침표 없는 사연에서 120자를 읽는 일은 줄지만,
-# 문장이 멀쩡한 긴 첫 문장을 "작년 이맘때."처럼 중간에서 끊는다(열 번 중 다섯 번) (T-027)
+# 문장이 멀쩡한 긴 첫 문장을 "작년 이맘때."처럼 중간에서 끊는다(열 번 중 다섯 번) (T-029)
 LONG_STEP = "text_long"
 LONG_MARKER = "긴 사연을"
 # '저'를 빼고 옮기면 누구의 일인지가 바뀐다 — "아빠가 제가 일하는 식당 앞까지 왔다가"를 열 번 중 여섯 번
 # "아빠가 일하는 식당 앞까지 왔다가"로 간추렸다. 밝히라고만 하면 닉네임을 문장마다 부른다(네 번 넘게 부른 멘트가
 # 3%에서 17%로) — 그래서 횟수를 함께 적는다. "달라지는 곳에서만 밝히고 그 밖에는 닉네임을 되풀이하지 않는다"로
-# 쓰면 닉네임은 줄지만 뜻이 다시 바뀐다(스무 번 중 열네 번). (ENGINE_TUNING_LOG T-027)
+# 쓰면 닉네임은 줄지만 뜻이 다시 바뀐다(스무 번 중 열네 번). (ENGINE_TUNING_LOG T-029)
 LONG_WHO_RULE = ("사연의 '저'·'제'가 가리키는 사람과 물건은 누구의 것인지 밝혀 옮긴다 — 빼고 옮기면 "
                  "누구의 일인지가 달라진다. 다만 닉네임은 멘트 전체에서 세 번까지만 부른다.")
 
@@ -701,6 +760,7 @@ STEP_KINDS: dict[str, StepKind] = {
     BLOCK_STEP: StepKind(BLOCK_MARKER, _talk_block, (8, 25)),
     "artist_talk": StepKind("아티스트나 장르", _artist_talk, (10, 30), quotable=True),
     "music_intro": StepKind("다음 곡을 소개", _music_intro, (10, 25), quotable=True),
+    SONG_BACK: StepKind(SONG_BACK_MARKER, _song_back, (10, 35), quotable=True),
     "story": StepKind("사연을 읽고", _story, (20, 60), quotable=True),
     "text_read": StepKind("짧은 문자를", _text_read, (8, 25)),
     # 편성 설정에는 없다 — 문자가 길면 편성 관리자가 text_read 자리에서 이 단계로 바꾼다 (message_step)
@@ -746,8 +806,15 @@ def build_prompt(step: str, material: Material, profile: StationProfile, *,
         quotes, steer = list(material.quotes), material.extra.get("steer")
         answers = bool(material.extra.get("optional_quotes"))  # 답인 글만 골라 받는다 — 다 받으라고 하지 않는다
         said, other, asked_form = material.extra.get("quote_forms") or (SAID_FORM, None, ASKED_FORM)
-        rule = (_ANSWER_QUOTE_RULE.format(said=said) if answers
-                else _QUOTE_RULE.format(said=said, asked=asked_form))
+        # 닉네임을 부르는 멘트 — 편성 관리자가 부를 수 있는 닉네임을 골라 넘긴다 (Scheduler._rotate_quote_form)
+        names = {} if answers else (material.extra.get("quote_names") or {})
+        if not all(q.request_id in names for q in quotes):
+            names = {}
+        if names:
+            rule = _NAMED_QUOTE_RULE.format(named=material.extra.get("quote_name") or NAME_FORM)
+        else:
+            rule = (_ANSWER_QUOTE_RULE.format(said=said) if answers
+                    else _QUOTE_RULE.format(said=said, asked=asked_form))
         if other and (answers or len(quotes) > 1):
             rule += " " + VARY_FORM_RULE.format(other=other)
         if len(quotes) > 1 and not answers:
@@ -764,7 +831,8 @@ def build_prompt(step: str, material: Material, profile: StationProfile, *,
         if jokes:
             which = "이 채팅은" if len(quotes) == 1 else ", ".join(f"{i}번째" for i in jokes) + " 채팅은"
             rule += " " + JOKE_RULE.format(which=which)
-        chats = "\n".join(q.body for q in quotes)
+        chats = "\n".join(f"{names[q.request_id]} 님의 채팅: {q.body}" if q.request_id in names else q.body
+                          for q in quotes)
         user += f"\n{rule}\n" + data_block(CHAT, chats)
         heard = list(dict.fromkeys(q.heard for q in quotes if q.back_ref and q.heard))[:2]
         if heard:
