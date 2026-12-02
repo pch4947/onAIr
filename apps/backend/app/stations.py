@@ -73,8 +73,18 @@ TalkCorner = Literal['story_corner', 'text_corner', 'topic_talk', 'dj_vs_listene
 NewsSection = Literal['general', 'economy', 'it', 'sports', 'culture']
 
 
+# 폐지한 형식·코너 (#404, 2026-12-01). 새로 만들거나 바꿀 때만 막는다 — 값은 StationFormat·TalkCorner에 남겨
+# 이미 떠 있는 뉴스 방과 지난 기록은 그대로 읽힌다. 되살리려면 여기서 빼고 프론트 선택지와 엔진 설정(emit_votes)을 되돌린다
+RETIRED_FORMATS = frozenset({'news'})
+RETIRED_CORNERS = frozenset({'dj_vs_listeners'})
+
+
 def check_format_options(station_format, corners, news_sections):
     """corners는 talk에만, news_sections는 news에만, 중복 없이 — 방 생성과 방송 중 형식 전환이 같은 규칙을 쓴다."""
+    if station_format in RETIRED_FORMATS:
+        raise ValueError(f'{station_format} format is retired')
+    if retired := RETIRED_CORNERS.intersection(corners or ()):
+        raise ValueError(f'{", ".join(sorted(retired))} corner is retired')
     for name, values, expected in (('corners', corners, 'talk'), ('news_sections', news_sections, 'news')):
         if values is not None:
             if station_format != expected:
