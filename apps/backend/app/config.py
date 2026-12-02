@@ -29,6 +29,8 @@ class Settings:
     # 청취자가 실제로 듣는 시각 = 발행 시각 + 이 값. 투표 창, segment.started, 지금 재생 중이 이 값을 믿는다.
     # 2초 조각에서 크롬·아이폰 사파리(둘 다 hls.js) 실측 약 5초 (#359). 조각 길이를 바꾸면 다시 잰다
     broadcast_delay_seconds: float = 5
+    # 청취자 투표로 곡을 넘길 때(#405), 엔진이 넘긴 뒤 멘트를 보내기를 기다리는 시간. 이 안에 오지 않으면 그냥 끊는다
+    skip_wait_seconds: float = 25
     station_id: str = "st_local_dev"
     # 다중 방송 채널 (ONAIR_STATION_IDS). 비어 있으면 station_id 하나만 쓴다
     station_ids: tuple[str, ...] = ()
@@ -120,6 +122,7 @@ def load_settings() -> Settings:
                     fill_chunk_seconds=fill_chunk_seconds(),
                     hls_segment_seconds=hls_segment_seconds(),
                     broadcast_delay_seconds=positive_seconds("ONAIR_BROADCAST_DELAY_SECONDS", str(Settings.broadcast_delay_seconds)),
+                    skip_wait_seconds=positive_seconds("ONAIR_SKIP_WAIT_SECONDS", str(Settings.skip_wait_seconds)),
                     buffer_target_seconds=positive_seconds("STREAM_BUFFER_TARGET_SECONDS", "45"),
                     response_window_seconds=positive_seconds("REQUEST_RESPONSE_WINDOW_SECONDS", "90"),
                     redis_url=os.environ.get("ONAIR_REDIS_URL") or os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0"),

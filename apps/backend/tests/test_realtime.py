@@ -356,3 +356,14 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         await self.redis.hset(self.prefix + ':track-plan', 'playing_at', str(time.time() - 300))
         ended = await self.hub.snapshot()
         self.assertNotEqual(ended['queue'], playing['queue'])
+
+    async def test_skip_votes_and_skip_state_change_the_skip_topic(self):
+        song = {'segment_id': 'music_a', 'source': 'request', 'track': {'title': '밤편지', 'duration_ms': 200000}}
+        await self.redis.hset(self.prefix + ':music-submissions', 'music_a', json.dumps(song))
+        await self.redis.hset(self.prefix + ':track-plan', mapping={'playing': 'music_a', 'playing_at': str(time.time())})
+        before = await self.hub.snapshot()
+        await self.redis.sadd(self.prefix + ':skip-votes:music_a', 'u1')  # 넘기기 한 표 (#405)
+        voted = await self.hub.snapshot()
+        self.assertNotEqual(voted['skip'], before['skip'])
+        await self.redis.hset(self.prefix + ':skip-state', 'music_a', 'skipping')
+        self.assertNotEqual((await self.hub.snapshot())['skip'], voted['skip'])

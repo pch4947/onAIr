@@ -33,7 +33,7 @@ TICK_SECONDS = 0.5
 PING_SECONDS = 20
 AUTH_WAIT_SECONDS = 5
 SEND_TIMEOUT_SECONDS = 2
-ALL_TOPICS = ('broadcast', 'requests', 'queue', 'vote')
+ALL_TOPICS = ('broadcast', 'requests', 'queue', 'vote', 'skip')
 
 
 class StationHub:
@@ -122,6 +122,12 @@ class StationHub:
             submissions = await redis.hmget(prefix + ':music-submissions', queue_ids) if queue_ids else []
             # 곡이 끝나는 순간에도 값이 바뀌어야 화면이 "지금 재생 중"을 내린다
             current_song = await now_playing(redis, prefix, now)
+            # 곡 넘기기 (#405) — 누른 수와 넘기는 중인지. 필요한 수는 시청자 수로 정하므로 함께 본다
+            skip_votes = skip_state = None
+            if current_song:
+                song_id = current_song['segment_id']
+                skip_votes = await redis.scard(f'{prefix}:skip-votes:{song_id}')
+                skip_state = await redis.hget(f'{prefix}:skip-state', song_id)
             vote = await current_vote(redis, sid, now)
             viewers = await station.presence.count(now)
         record = json.loads(record) if record else {}
@@ -137,10 +143,11 @@ class StationHub:
             'queue': (tuple(raw for raw in submissions if raw), playing,
                       current_song['segment_id'] if current_song else None),
             'vote': vote_key,
+            'skip': (current_song['segment_id'] if current_song else None, skip_votes, skip_state, viewers),
         }
 
     async def publish(self, before: dict, after: dict, skip=frozenset()):
-        topics = [topic for topic in ('broadcast', 'queue', 'vote') if before[topic] != after[topic]]
+        topics = [topic for topic in ('broadcast', 'queue', 'vote', 'skip') if before.get(topic) != after.get(topic)]
         changed = [entry for request_id, entry in after['requests'].items()
                    if before['requests'].get(request_id) != entry]
         # 새 방송이 시작되면 지난 방송 요청이 목록에서 빠진다 — 빠진 것은 목록을 다시 받게 한다
