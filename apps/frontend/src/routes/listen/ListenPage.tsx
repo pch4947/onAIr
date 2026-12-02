@@ -14,6 +14,7 @@ import { useCurrentUser } from '@/shared/useCurrentUser'
 import { randomId } from '@/shared/randomId'
 import { updateSettings, useSettings, type ChatFontSize } from '@/shared/settings'
 import { AiredToasts } from '@/routes/listen/AiredToasts'
+import { SkipCard } from '@/routes/listen/SkipCard'
 import { useAiredToasts } from '@/routes/listen/useAiredToasts'
 import { CornerGuide } from '@/routes/listen/CornerGuide'
 import { VoteCard } from '@/routes/listen/VoteCard'
@@ -509,9 +510,10 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
 
           <CornerGuide corner={broadcastStateQuery.data?.currentCorner} stationFormat={stationFormat} />
 
-          {/* 채팅 칸 — 투표가 열리면 칸 안 맨 위에 고정하고, 채팅은 그 아래에서 스크롤된다 */}
+          {/* 채팅 칸 — 투표·곡 넘기기가 열리면 칸 안 맨 위에 고정하고, 채팅은 그 아래에서 스크롤된다 */}
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md bg-field-bg">
             <VoteCard stationId={stationId} userId={currentUser?.id} />
+            <SkipCard stationId={stationId} userId={currentUser?.id} />
 
             <ul
               ref={chatListRef}

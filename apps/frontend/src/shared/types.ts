@@ -33,6 +33,21 @@ export interface CurrentVote {
   mine?: string | null
 }
 
+// 청취자 투표로 지금 나오는 곡 넘기기 (#405). 시각은 모두 서버 시각(초)이다
+export interface SkipStatus {
+  song: { segmentId: string; title: string | null; artist: string | null; source: string | null } | null
+  // 지금 곡이 없을 때만 — 방금 청취자 투표로 넘긴 곡. 다음 곡이 시작될 때까지 남는다
+  skipped?: { segmentId: string } | null
+  votes?: number
+  needed?: number
+  mine?: boolean
+  // open·closed는 받은 순간의 판정이다 — 화면은 opensAt·closesAt으로 스스로 다시 판정한다
+  state?: 'open' | 'closed' | 'skipping' | 'skipped'
+  opensAt?: number
+  closesAt?: number
+  serverTime: number
+}
+
 export interface BroadcastStateResponse {
   stationStatus?: 'idle' | 'preparing' | 'started' | 'draining' | 'stopping' | 'cleaning' | 'ended' | 'rejected' | 'unknown'
   stationFormat?: StationFormat | null

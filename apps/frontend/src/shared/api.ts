@@ -12,6 +12,7 @@ import type {
   NotificationItem,
   ReplaySession,
   RequestRecord,
+  SkipStatus,
   StationDjInfo,
   StationListItem,
   SubmitRequestResponse,
@@ -140,6 +141,35 @@ export async function castVote(stationId: string, voteId: string, option: string
     throw new VoteError(res.status, body?.detail?.mine ?? null)
   }
   return res.json() as Promise<{ vote_id: string; mine: string }>
+}
+
+export async function getSkipStatus(stationId: string): Promise<SkipStatus> {
+  const res = await fetch(`${API_BASE}${stationPath(stationId, '/skip')}`, {
+    headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` },
+  })
+  if (res.status === 401) {
+    throw new Error('UNAUTHORIZED')
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, `GET skip failed: ${res.status}`)
+  }
+  return res.json() as Promise<SkipStatus>
+}
+
+// 넘기기 한 표 (#405). 누르는 사이 곡이 바뀌었거나 이미 넘기는 중이면 409다
+export async function voteSkip(stationId: string, segmentId: string): Promise<SkipStatus> {
+  const res = await fetch(`${API_BASE}${stationPath(stationId, '/skip')}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAccessToken() ?? ''}` },
+    body: JSON.stringify({ segment_id: segmentId }),
+  })
+  if (res.status === 401) {
+    throw new Error('UNAUTHORIZED')
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, `POST skip failed: ${res.status}`)
+  }
+  return res.json() as Promise<SkipStatus>
 }
 
 export async function sendPresenceHeartbeat(stationId: string, clientId: string): Promise<void> {
