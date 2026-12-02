@@ -84,8 +84,9 @@ return 1
 
 async def now_playing(redis, prefix, now):
     """청취자가 지금 듣고 있는 곡의 대기열 항목(+ started_at). 곡이 끝났거나 모르면 None."""
-    playing, started_at = await redis.hmget(prefix + ':track-plan', ['playing', 'playing_at'])
-    if not playing or not started_at:
+    playing, started_at, skipped = await redis.hmget(prefix + ':track-plan', ['playing', 'playing_at', 'skipped'])
+    # 청취자 투표로 넘긴 곡은 길이가 남아도 끝났다 (#405, skips.finish_skip)
+    if not playing or not started_at or playing == skipped:
         return None
     raw = await redis.hget(prefix + ':music-submissions', playing)
     item = json.loads(raw) if raw else None
