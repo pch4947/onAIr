@@ -49,11 +49,17 @@ class FormatInputTests(unittest.TestCase):
 
     def test_formats_match_engine_m3_options(self):
         for fields in [{'format': 'music', 'intensity': 'low'},
-                       {'format': 'talk', 'corners': ['story_corner', 'topic_talk'], 'intensity': 'high'},
-                       {'format': 'news', 'news_sections': ['general', 'it']}]:
+                       {'format': 'talk', 'corners': ['story_corner', 'topic_talk'], 'intensity': 'high'}]:
             body = StationInput(**(BODY | fields))
             self.assertEqual(body.format_options()['format'], fields['format'])
             self.assertNotIn('experiment', body.format_options())
+
+    def test_retired_format_and_corner_rejected(self):
+        # 뉴스 형식과 DJ 대 청취자 코너는 폐지했다 (#404) — 새 방에서는 고를 수 없다
+        for fields in [{'format': 'news', 'news_sections': ['general', 'it']}, {'format': 'news'},
+                       {'format': 'talk', 'corners': ['topic_talk', 'dj_vs_listeners']}]:
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValidationError, 'retired'):
+                StationInput(**(BODY | fields))
 
     def test_mismatched_duplicate_unknown_or_experiment_fields_rejected(self):
         for fields in [{'format': 'music', 'corners': ['story_corner', 'topic_talk']},
@@ -256,7 +262,7 @@ class StationApiTests(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(os.environ.get('ONAIR_INTEGRATION_TEST') == '1', 'Requires Redis')
 class StationRedisTests(unittest.IsolatedAsyncioTestCase):
     async def test_format_selection_is_saved_and_forwarded_once(self):
-        body = StationInput(**(BODY | {'format': 'news', 'news_sections': ['general', 'it']}))
+        body = StationInput(**(BODY | {'format': 'talk', 'corners': ['topic_talk', 'story_corner']}))
         first = await self.store.create(body, 'u1', 'format-retry')
         second = await self.store.create(body, 'u1', 'format-retry')
         self.assertEqual(first, second)
@@ -264,8 +270,8 @@ class StationRedisTests(unittest.IsolatedAsyncioTestCase):
                    if fields.get('station_id') == self.station]
         self.assertEqual(len(entries), 1)
         payload = json.loads(entries[0]['payload'])
-        self.assertEqual(payload['format'], 'news')
-        self.assertEqual(payload['news_sections'], ['general', 'it'])
+        self.assertEqual(payload['format'], 'talk')
+        self.assertEqual(payload['corners'], ['topic_talk', 'story_corner'])
         self.assertEqual(payload['intensity'], 'mid')
         self.assertNotIn('experiment', payload)
         self.assertEqual(first['config'], payload)

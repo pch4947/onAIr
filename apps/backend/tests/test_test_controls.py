@@ -220,7 +220,7 @@ class FormatSwitchApiTests(unittest.IsolatedAsyncioTestCase):
         self.app.dependency_overrides[get_current_user] = lambda: self.user
         self.record = {'station_id': self.station, 'owner_id': 'a1', 'status': 'started', 'created_at': 1.0,
                        'config': {'broadcast_minutes': 30, 'persona': persona_body('고요', 'kore', persona_id='psn_1'),
-                                  'format': 'talk', 'corners': ['topic_talk', 'story_corner', 'dj_vs_listeners'],
+                                  'format': 'talk', 'corners': ['topic_talk', 'story_corner', 'text_corner'],
                                   'news_sections': None, 'intensity': 'mid'}}
         await self.set_record(self.record)
         await self.redis.rpush(self.prefix + ':queue', 'playing', 'speech1')
@@ -244,18 +244,36 @@ class FormatSwitchApiTests(unittest.IsolatedAsyncioTestCase):
     async def events(self):
         return [(f['type'], json.loads(f['payload'])) for _, f in await self.redis.xrange(f'engine:{self.station}:in')]
 
-    async def test_switch_to_news_keeps_the_rest_and_tells_the_engine(self):
-        response = await self.client.post(self.path, json={'format': 'news', 'news_sections': ['it', 'economy']})
+    async def test_switch_keeps_the_rest_and_tells_the_engine(self):
+        response = await self.client.post(self.path, json={'format': 'music'})
         self.assertEqual(response.status_code, 202)
-        self.assertEqual(response.json(), {'format': 'news', 'discarded': 1})
+        self.assertEqual(response.json(), {'format': 'music', 'discarded': 1})
         config = await self.config()
-        self.assertEqual((config['format'], config['corners'], config['news_sections']), ('news', None, ['it', 'economy']))
+        self.assertEqual((config['format'], config['corners'], config['news_sections']), ('music', None, None))
         self.assertEqual({k: v for k, v in config.items() if k not in ('format', 'corners', 'news_sections')},
                          {k: v for k, v in self.record['config'].items() if k not in ('format', 'corners', 'news_sections')})
         self.assertEqual(await self.events(), [('segment.discarded', {'segment_ids': ['speech1']}),
-                                               ('station.format_changed', {'format': 'news',
-                                                                           'news_sections': ['it', 'economy']})])
+                                               ('station.format_changed', {'format': 'music'})])
         self.assertEqual(await self.redis.lrange(self.prefix + ':queue', 0, -1), ['playing'])
+
+    async def test_retired_format_and_corner_rejected_but_old_broadcasts_still_switch(self):
+        # 뉴스 형식과 DJ 대 청취자 코너는 폐지했다 (#404) — 새로 고를 수 없다
+        for body in [{'format': 'news'}, {'format': 'news', 'news_sections': ['it', 'economy']},
+                     {'format': 'talk', 'corners': ['topic_talk', 'dj_vs_listeners']}]:
+            with self.subTest(body=body):
+                response = await self.client.post(self.path, json=body)
+                self.assertEqual(response.status_code, 422)
+                self.assertIn('retired', response.text)
+        self.assertEqual(await self.events(), [])
+        # 폐지 전에 만든 방(뉴스 방, 그 코너를 고른 방)은 그대로 읽히고 다른 형식으로 바꿀 수 있다
+        for config in ({'format': 'news', 'corners': None, 'news_sections': ['it', 'economy']},
+                       {'format': 'talk', 'corners': ['topic_talk', 'story_corner', 'dj_vs_listeners'],
+                        'news_sections': None}):
+            with self.subTest(config=config):
+                await self.set_record(dict(self.record, config=dict(self.record['config'], **config)))
+                response = await self.client.post(self.path, json={'format': 'music'})
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual((await self.config())['format'], 'music')
 
     async def test_omitted_options_use_engine_defaults(self):
         response = await self.client.post(self.path, json={'format': 'music'})
@@ -277,12 +295,12 @@ class FormatSwitchApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kinds, ['segment.discarded', 'station.format_changed', 'board.story'])
 
         # 다시 보내지 않는다 — 같은 사연은 방송마다 한 번
-        await self.client.post(self.path, json={'format': 'news'})
+        await self.client.post(self.path, json={'format': 'music'})
         await self.client.post(self.path, json={'format': 'talk', 'corners': ['topic_talk', 'story_corner']})
         self.assertEqual([kind for kind, _ in await self.events()].count('board.story'), 1)
 
     async def test_rejects_same_format_bad_options_non_admins_and_unstarted_stations(self):
-        same = {'format': 'talk', 'corners': ['topic_talk', 'story_corner', 'dj_vs_listeners']}
+        same = {'format': 'talk', 'corners': ['topic_talk', 'story_corner', 'text_corner']}
         self.assertEqual((await self.client.post(self.path, json=same)).status_code, 409)
         for body in [{'format': 'radio'}, {'format': 'news', 'corners': ['topic_talk', 'story_corner']},
                      {'format': 'talk', 'news_sections': ['it', 'economy']}, {'format': 'news', 'news_sections': ['it']},
@@ -290,10 +308,10 @@ class FormatSwitchApiTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(body=body):
                 self.assertEqual((await self.client.post(self.path, json=body)).status_code, 422)
         self.user = {'id': 'u1', 'kind': 'member'}
-        self.assertEqual((await self.client.post(self.path, json={'format': 'news'})).status_code, 403)
+        self.assertEqual((await self.client.post(self.path, json={'format': 'music'})).status_code, 403)
         self.user = {'id': 'a1', 'kind': 'admin'}
         await self.set_record(dict(self.record, status='draining'))
-        self.assertEqual((await self.client.post(self.path, json={'format': 'news'})).status_code, 409)
+        self.assertEqual((await self.client.post(self.path, json={'format': 'music'})).status_code, 409)
         self.assertEqual(await self.events(), [])
         self.assertEqual((await self.config())['format'], 'talk')
         self.assertEqual(await self.redis.llen(self.prefix + ':queue'), 2)
