@@ -35,15 +35,19 @@ const LABEL: Record<string, string> = {
 
 type Kind = RequestRecord['kind']
 
-// 신청곡은 멘트가 공개(published)돼도 곡은 아직 대기열에 있다
-export function statusVariant(kind: Kind, status: string): StatusVariant {
-  if (kind === 'song_request' && status === 'published') return 'queued'
+export function statusVariant(status: string): StatusVariant {
   return VARIANT[status] ?? 'queued'
 }
 
-export function statusLabel(kind: Kind, status: string): string {
-  if (kind === 'song_request' && status === 'published') return '대기'
+export function statusLabel(status: string): string {
   return LABEL[status] ?? status
+}
+
+// 신청곡의 상태는 송출기가 그 곡을 처리하는 단계다 — 곡을 마지막 조각까지 다 내보내야 published가 되고, 그동안은
+// mixing(준비 중)으로 남는다. 청취자가 지금 그 곡을 듣고 있으면(playingRequestId) 방송 중으로 본다 (#420).
+// 다 들린 뒤(played)에는 방송됨 그대로 둔다 — 지금 나오는 곡 정보가 몇 초 늦게 비워질 수 있다
+export function displayStatus(kind: Kind, id: string, status: string, playingRequestId: string | null): string {
+  return kind === 'song_request' && id === playingRequestId && status !== 'played' ? 'published' : status
 }
 
 // 요청자 본인에게 보이는 안내 (9.1절). 없으면 null
@@ -53,6 +57,7 @@ export function statusNote(kind: Kind, status: string): string | null {
     case 'inboxed': return kind === 'song_request' ? '곡 소개 때 소개될 수 있어요' : '다음 문자 소개 시간 후보예요'
     case 'held': return '곡이 끝나면 DJ가 볼 수 있어요'
     case 'selected': return 'DJ가 멘트에 넣고 있어요'
+    case 'published': return kind === 'song_request' ? '지금 방송에서 나오고 있어요' : null
     case 'reflected': return '방송에 나왔어요'
     case 'collected': return '투표에 반영됐어요'
     case 'not_on_air': return '이 방송은 청취자 의견을 방송에 반영하지 않아요'
