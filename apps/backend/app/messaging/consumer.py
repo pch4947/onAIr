@@ -10,7 +10,7 @@ import uuid
 from redis.exceptions import RedisError, ResponseError
 
 from .contracts import (CornerChanged, Segment, StationStarted, StationRejected, TrackSuggest, VoteOpen, decode,
-                        validate_audio)
+                        segment_record, validate_audio)
 from ..board_stories import StoryFeed
 from ..dj_picks import start_pick
 from ..first_song import enqueue_first_song
@@ -142,7 +142,7 @@ class EngineConsumer:
                 await self.ack(entry_id)
                 return
         if isinstance(event, Segment):
-            encoded = json.dumps(event.model_dump(), sort_keys=True, ensure_ascii=False)
+            encoded = json.dumps(segment_record(event), sort_keys=True, ensure_ascii=False)
             old = await self.redis.hget(self.prefix + ":segments", event.id)
             if old is not None:
                 if old != encoded:

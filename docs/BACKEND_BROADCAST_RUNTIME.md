@@ -50,6 +50,7 @@ FastAPI → Redis 요청 접수 → 엔진 이벤트 수신 → FFmpeg 인코딩
 | GET /api/stations/{station_id}/requests/{request_id}/history?offset=0&limit=100 | 접수·엔진·방송 상태 이력. limit 최대 200, 없는 요청은 빈 목록 |
 | GET /api/stations/{station_id}/broadcast/segments/{segment_id}/state | 세그먼트 방송 상태. 없으면 404 |
 | GET /api/stations/{station_id}/stream/state?fragment={TS 파일명} | 해당 조각의 metadata와 방송 운영 상태 |
+| GET /api/stations/{station_id}/captions | 청취 화면 자막 (#435). 아래 "자막" 참고 |
 
 Redis 조회 실패는 요청·세그먼트 API에서 503으로 응답한다. HLS 재생과 상태 조회 가능 여부는 별개다.
 
@@ -61,10 +62,20 @@ Redis 조회 실패는 요청·세그먼트 API에서 503으로 응답한다. HL
 - 닫는 코드: 없는 방송 4404, 5초 안에 토큰이 없거나 틀리면 4401. 프론트는 이 둘이면 다시 붙지 않고 폴링을 원래 주기로 돌린다. 서버 종료는 1012로 닫혀 다시 붙는다. 인증 뒤 클라이언트가 보내는 메시지는 버린다.
 - 방송마다 감시 작업 하나가 접속자가 있는 동안만 돈다. 0.5초마다, 또는 요청 접수·엔진 이벤트 처리·투표 직후(`StationRuntime.notify`) 바로 화면이 보는 값을 읽어 직전과 비교한다. 바뀌는 곳이 여러 군데라 한곳에서 비교해 빠뜨리는 변경이 없게 했다. 접속자 수와 관계없이 방송당 조회는 이 작업 하나다.
 - 채팅/요청: 바뀐 항목을 데이터째 보낸다 — `{"type": "requests", "requests": [...]}`. 형식은 GET 요청 목록과 같고, `mine`은 소켓의 토큰으로 정하며 요청자 ID는 보내지 않는다. 지난 방송 요청이 목록에서 빠지면 `changed`의 `requests`로 다시 받게 한다.
-- 방송 상태(상태·형식·DJ 이름·코너·투표·시청자 수·HLS 준비/세션/오류), 음악 대기열, 투표: 바뀐 항목 이름만 보낸다 — `{"type": "changed", "topics": ["broadcast", "queue", "vote"]}`. 내가 고른 투표처럼 사용자별 값이 있어 기존 API로 다시 받는다.
-- 새 소켓에는 첫 비교 기준을 읽은 뒤 `changed`로 전체(`broadcast`·`requests`·`queue`·`vote`)를 한 번 보낸다 — 접속 전에 받아 둔 데이터와 기준 사이의 변경을 놓치지 않게.
+- 방송 상태(상태·형식·DJ 이름·코너·투표·시청자 수·HLS 준비/세션/오류), 음악 대기열, 투표, 곡 넘기기(#405), 자막(#435): 바뀐 항목 이름만 보낸다 — `{"type": "changed", "topics": ["broadcast", "queue", "vote", "skip", "caption"]}`. 내가 고른 투표처럼 사용자별 값이 있어 기존 API로 다시 받는다.
+- 새 소켓에는 첫 비교 기준을 읽은 뒤 `changed`로 전체(`broadcast`·`requests`·`queue`·`vote`·`skip`·`caption`)를 한 번 보낸다 — 접속 전에 받아 둔 데이터와 기준 사이의 변경을 놓치지 않게.
 - 20초마다 `{"type": "ping"}`. 보내기가 2초 안에 안 끝나는 소켓은 끊는다. 상태 읽기·전송이 실패해도 감시 작업은 계속 돌고, 실패 로그는 실패가 시작될 때 한 번만 남긴다.
 - 프로세스 안 감시라 백엔드 프로세스가 하나(`workers=1`)인 지금 구조를 전제로 한다.
+
+## 자막 (#435)
+
+엔진이 `segment.submitted`에 대본(`text`, 선택)을 실으면 청취 화면에 자막으로 띄운다.
+
+- 송출기가 멘트(곡이 아닌 것)의 첫 조각을 낼 때 `{segmentId, text, startedAt, durationMs}`를 메모리에 남긴다(최근 4개). `startedAt`은 그 조각의 `#EXT-X-PROGRAM-DATE-TIME`(발행 시각 + 송출 지연, Unix 초)과 같은 값이다. 중간에 끊긴 멘트는 나간 데까지로 `durationMs`를 줄인다.
+- `GET /api/stations/{station_id}/captions`는 끝난 지 30초가 지나지 않은 항목을 준다. 로그인은 필요 없다(방송 소리와 같은 공개 정보). 새 항목이 생기거나 길이가 줄면 웹소켓 `caption`으로 알린다.
+- 화면은 hls.js `playingDate`(지금 재생 위치의 PROGRAM-DATE-TIME)로 `startedAt ≤ 재생 위치 < startedAt + durationMs`인 멘트를 찾고, 멘트 길이를 줄의 글자 수 비율로 나눠 지금 줄을 고른다. 대본은 송출 지연(약 5초)만큼 소리보다 먼저 오지만 재생 위치로 고르므로 소리보다 먼저 보이지 않는다.
+- 로그인 없이 열린 `GET /broadcast/queue`는 아직 방송되지 않은 대본이 미리 보이지 않게 `text`를 빼고 준다.
+- 저장하는 세그먼트 기록은 대본이 없으면 `text` 키를 빼서 #435 이전 기록과 같게 둔다 — 다시 전달된 세그먼트를 저장된 기록과 글자로 견줘 중복을 거르기 때문이다.
 
 ## 버퍼와 폴백
 

@@ -40,6 +40,10 @@ PRE_ENCODED_SUFFIX = '.hls2'
 _PRE_ENCODED_MANIFEST = 'cache.json'
 _ENCODE_TIMEOUT_SEC = 120
 _pre_encode_slots = asyncio.Semaphore(1)  # 방송 중 인코딩과 CPU를 나눈다 — 미리 만들기는 한 번에 하나
+# 청취 화면 자막 (#435). 멘트는 송출 지연만큼 소리보다 먼저 기록되므로 지금 멘트와 다음 멘트가 함께 있어야 하고,
+# 늦게 듣는 청취자를 위해 끝난 뒤에도 잠시 남긴다
+CAPTION_KEEP = 4
+CAPTION_GRACE_SECONDS = 30
 
 
 def pre_encoded_dir(source: Path) -> Path:
@@ -156,6 +160,7 @@ class HlsPublisher:
         self.fragment_metadata = {}
         self.fallback_fragments = set()
         self.fragment_times = {}
+        self.captions = deque(maxlen=CAPTION_KEEP)
         self.sequence = int(time.time() * 1000)
         self.discontinuities = 0
         self.ready = False
@@ -377,6 +382,27 @@ class HlsPublisher:
         status = 'segment' if segment else 'fallback' if fragment in self.fallback_fragments else 'silence'
         return {"fragment": fragment, "status": status, "segment": segment,
                 'broadcastStartAt': self.fragment_times.get(fragment)}
+
+    def add_caption(self, segment, fragment):
+        """멘트의 첫 조각을 낼 때 대본을 자막으로 남긴다 (#435). 시작 시각은 그 조각의 PROGRAM-DATE-TIME과
+        같은 값이라, 청취 화면이 자기 재생 위치(hls.js playingDate)와 바로 견줄 수 있다 — 청취자마다 지연이 달라도 맞는다."""
+        stamp = self.fragment_times.get(fragment)
+        if not segment.get('text') or segment['kind'] == 'music' or stamp is None:
+            return
+        self.captions.append(dict(segmentId=segment['id'], text=segment['text'],
+                                  startedAt=datetime.fromisoformat(stamp).timestamp(),
+                                  durationMs=segment['duration_ms']))
+
+    def trim_caption(self, segment_id, seconds):
+        """중간에 끊은 멘트는 나간 데까지만 자막을 띄운다 — 줄이지 않으면 끝난 멘트의 자막이 남는다."""
+        for caption in self.captions:
+            if caption['segmentId'] == segment_id:
+                caption['durationMs'] = min(caption['durationMs'], round(seconds * 1000))
+
+    def recent_captions(self, now=None):
+        now = time.time() if now is None else now
+        return [dict(caption) for caption in self.captions
+                if caption['startedAt'] + caption['durationMs'] / 1000 + CAPTION_GRACE_SECONDS > now]
 
     def buffer_snapshot(self):
         now = time.monotonic()
@@ -676,6 +702,8 @@ class HlsPublisher:
                         await self.finish_cut(bool(segment and index))
                         if segment and (index or unstarted):
                             # 남은 조각은 내보내지 않는다. 나간 데까지는 방송된 것으로 친다
+                            if index:
+                                self.trim_caption(segment['id'], sum(d for _, d in chunks[:index]))
                             self.drop_chunks(chunks[index:])
                             self.unpublished_seconds = max(
                                 0, self.unpublished_seconds - sum(d for _, d in chunks[index:]))
@@ -688,6 +716,7 @@ class HlsPublisher:
                     if index == 0 and segment:
                         started_at = time.time() + self.settings.broadcast_delay_seconds
                         self.journal.segment_started(segment, started_at)
+                        self.add_caption(segment, name)
                         if segment['kind'] == 'music' and segment.get('music_ref'):
                             self.journal.track_started(segment, started_at)
                     start = time.monotonic() + self.settings.broadcast_delay_seconds
