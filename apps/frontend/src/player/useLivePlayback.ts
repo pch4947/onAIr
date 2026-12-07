@@ -94,6 +94,18 @@ export function useLivePlayback(url: string | null, { autoplay = true }: { autop
     }
   }, [url])
 
+  // 지금 들리는 위치의 방송 시각(ms) — 조각마다 붙은 PROGRAM-DATE-TIME 기준이라 청취자마다 지연이 달라도 자기 소리에 맞는다.
+  // 자막(#435)이 이 값으로 지금 문장을 고른다. 멈춰 있거나 알 수 없으면 null
+  const getPlayingTime = useCallback((): number | null => {
+    const audio = audioRef.current
+    if (!audio || audio.paused) return null
+    const hls = hlsRef.current
+    if (hls) return hls.playingDate?.getTime() ?? null
+    // hls.js 없이 브라우저가 직접 트는 경로(사파리 네이티브): 재생목록 시작 시각 + 재생 위치
+    const start = (audio as HTMLAudioElement & { getStartDate?: () => Date }).getStartDate?.().getTime()
+    return start !== undefined && Number.isFinite(start) ? start + audio.currentTime * 1000 : null
+  }, [])
+
   const togglePlay = useCallback(async () => {
     const audio = audioRef.current
     if (!audio || !url) return
@@ -109,5 +121,5 @@ export function useLivePlayback(url: string | null, { autoplay = true }: { autop
     }
   }, [url])
 
-  return { audioRef, isPlaying, error, togglePlay }
+  return { audioRef, isPlaying, error, togglePlay, getPlayingTime }
 }

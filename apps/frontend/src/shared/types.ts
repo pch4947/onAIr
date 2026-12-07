@@ -33,6 +33,15 @@ export interface CurrentVote {
   mine?: string | null
 }
 
+// 청취 화면 자막 (#435) — 최근에 송출을 시작한 멘트의 대본.
+// startedAt은 그 멘트 첫 조각의 HLS PROGRAM-DATE-TIME(Unix 초)이라 재생 위치(hls.js playingDate)와 바로 견준다
+export interface Caption {
+  segmentId: string
+  text: string
+  startedAt: number
+  durationMs: number
+}
+
 // 청취자 투표로 지금 나오는 곡 넘기기 (#405). 시각은 모두 서버 시각(초)이다
 export interface SkipStatus {
   song: { segmentId: string; title: string | null; artist: string | null; source: string | null } | null
