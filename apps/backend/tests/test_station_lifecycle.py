@@ -121,6 +121,21 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         replay = json.loads(await self.redis.hget(prefix + ':replay-sessions', 'test-replay'))
         self.assertEqual((replay['ownerId'], replay.get('test')), ('owner', True))
 
+    async def test_cleanup_records_topic_and_dj_name_on_replays(self):
+        # 다시듣기 목록에 보일 방송 주제(엔진이 확정한 것)와 DJ 이름을 남긴다 (#442). 이미 정리된 세션은 그대로 둔다
+        prefix = f'backend:{self.sid}'
+        await self.redis.set(self.store.key, json.dumps(self.record | {
+            'config': {'topic': None, 'persona': {'dj_name': '새벽'}}, 'engine_result': {'topic': '겨울 간식'}}))
+        await self.redis.hset(prefix + ':replay-sessions', mapping={
+            'this': json.dumps({'id': 'this'}),
+            'earlier': json.dumps({'id': 'earlier', 'ownerId': 'someone', 'topic': '지난 방송'})})
+        await self.absent()
+        self.assertEqual(await self.status(), 'ended')
+        replay = json.loads(await self.redis.hget(prefix + ':replay-sessions', 'this'))
+        self.assertEqual((replay['ownerId'], replay['topic'], replay['djName']), ('owner', '겨울 간식', '새벽'))
+        earlier = json.loads(await self.redis.hget(prefix + ':replay-sessions', 'earlier'))
+        self.assertEqual((earlier['topic'], 'djName' in earlier), ('지난 방송', False))
+
     async def test_automatic_cleanup_archives_queue_preserves_vod_and_allows_recreation(self):
         prefix = f'backend:{self.sid}'
         await self.redis.rpush(prefix + ':queue', 'old-segment')

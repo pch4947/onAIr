@@ -13,7 +13,7 @@ from app.auth import get_current_user
 from app.board import LikeStore
 from app.config import Settings
 from app.main import create_app
-from app.replays import ReplaySessionStore
+from app.replays import ReplaySessionStore, replay_labels
 from app.stations import StationStore
 from app.station_runtime import default_runtime
 
@@ -252,6 +252,43 @@ class ReplayApiTests(unittest.IsolatedAsyncioTestCase):
             replay = res.json()["replays"][0]
             self.assertTrue(replay["ongoing"])
             self.assertIsNone(replay["endedAt"])
+
+    async def test_replays_show_topic_and_dj_name(self):
+        # 끝난 방송은 정리 때 남긴 값, 진행 중인 방송은 지금 방송 기록, #442 이전 방송은 null (#442)
+        app, redis = make_app()
+        app.dependency_overrides[get_current_user] = lambda: {"id": "u1", "name": "x"}
+        sessions = default_runtime(app).replay_sessions
+        key = "backend:st_local_dev:replay-sessions"
+        for session_id, started in (("legacy", 1000.0), ("ended", 2000.0)):
+            await sessions.start(session_id, started)
+            await sessions.end(session_id, started + 60)
+        redis.hashes[key]["ended"] = json.dumps(
+            json.loads(redis.hashes[key]["ended"]) | {"ownerId": "u1", "topic": "겨울 간식", "djName": "새벽"})
+        await sessions.start("live", 3000.0)
+        station_key = default_runtime(app).stations.key
+        redis.strings[station_key] = json.dumps({"owner_id": "u1", "status": "started", "engine_result": {"topic": "시험 기간"},
+                                                 "config": {"topic": None, "persona": {"dj_name": "한낮"}}})
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+            got = {r["id"]: (r["topic"], r["djName"]) for r in (await client.get("/api/stations/st_local_dev/replays")).json()["replays"]}
+            self.assertEqual(got, {"live": ("시험 기간", "한낮"), "ended": ("겨울 간식", "새벽"), "legacy": (None, None)})
+            mine = {r["id"]: (r["topic"], r["djName"]) for r in (await client.get("/api/replays/mine")).json()["replays"]}
+            self.assertEqual(mine["live"], ("시험 기간", "한낮"))
+            # 저장한 방송 다시듣기도 같다
+            for session_id in ("ended", "live", "legacy"):
+                await client.post(f"/api/replays/{session_id}/bookmark")
+            saved = {r["id"]: (r["topic"], r["djName"]) for r in (await client.get("/api/replays/bookmarked")).json()["replays"]}
+            self.assertEqual(saved, {"live": ("시험 기간", "한낮"), "ended": ("겨울 간식", "새벽"), "legacy": (None, None)})
+            # 방송이 끝난 뒤 새 세션에는 지난 방송의 이름을 붙이지 않는다
+            redis.strings[station_key] = json.dumps(json.loads(redis.strings[station_key]) | {"status": "ended"})
+            got = {r["id"]: r["djName"] for r in (await client.get("/api/stations/st_local_dev/replays")).json()["replays"]}
+            self.assertIsNone(got["live"])
+
+    def test_labels_prefer_the_engine_topic_and_drop_blanks(self):
+        self.assertEqual(replay_labels({"engine_result": {"topic": "확정 주제"}, "config": {"topic": "입력 주제", "persona": {"dj_name": "새벽"}}}),
+                         {"topic": "확정 주제", "djName": "새벽"})
+        self.assertEqual(replay_labels({"engine_result": None, "config": {"topic": "입력 주제"}}), {"topic": "입력 주제"})
+        self.assertEqual(replay_labels({"config": {"topic": "  ", "persona": {"dj_name": ""}}}), {})
+        self.assertEqual(replay_labels(None), {})
 
     async def test_list_replays_handles_redis_failure(self):
         app, _ = make_app()

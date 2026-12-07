@@ -265,6 +265,9 @@ export interface ReplaySession {
   vodUrl: string
   bookmarkCount: number
   bookmarked: boolean
+  // 방송 주제와 DJ 이름 (#442). 이 기능 전에 끝난 방송은 null
+  topic: string | null
+  djName: string | null
 }
 
 export interface NotificationItem {
