@@ -466,7 +466,7 @@ class MusicService:
         started = time.monotonic()
         try:
             done = await pre_encode(self.settings, audio)
-        except Exception:  # noqa: BLE001 — 미리 만들기는 덤이다
+        except Exception:  # 미리 만들기는 덤이다
             logger.warning('Pre-encoding %s failed; the publisher will encode it', audio.name, exc_info=True)
             return False
         logger.info('Pre-encoded %s in %.1fs', audio.name, time.monotonic() - started)
