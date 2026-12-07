@@ -312,6 +312,10 @@ async def label(args: argparse.Namespace) -> int:
     items = {i.id: i for i in load_items(args.bank)}
     pooled = [json.loads(line) for line in (args.dir / f"pool.{args.format}.jsonl").read_text(encoding="utf-8").splitlines()]
     pooled = [p for p in pooled if p["qid"] in queries][:args.limit or None]
+    if args.new_only and labels_path(args).exists():  # 데이터셋을 늘린 뒤 — 아직 정답이 없는 쌍만 채점한다
+        have = load_labels(labels_path(args))
+        pooled = [{**p, "items": [i for i in p["items"] if i not in have.get(p["qid"], {})]} for p in pooled]
+        pooled = [p for p in pooled if p["items"]]
     if args.only:  # 사람이 채점한 쌍만 — 기준을 고친 뒤 사람과의 일치도를 싸게 먼저 본다
         keep = {(h["qid"], h["item"]) for path in args.only for h in json.loads(Path(path).read_text(encoding="utf-8"))}
         pooled = [{**p, "items": [i for i in p["items"] if (p["qid"], i) in keep]} for p in pooled]
@@ -677,6 +681,7 @@ def cli() -> int:
     lab.add_argument("--temperature", type=float, default=0.7)
     lab.add_argument("--limit", type=int, default=0, help="앞 질의 몇 개만 (비용을 먼저 보려고)")
     lab.add_argument("--only", nargs="*", default=[], help="이 human.json들에 있는 쌍만 채점한다")
+    lab.add_argument("--new-only", action="store_true", help="정답이 아직 없는 쌍만 채점한다 (데이터셋을 늘린 뒤)")
     lab.add_argument("--price-in", type=float, default=2.0, help="입력 100만 토큰당 달러")
     lab.add_argument("--price-out", type=float, default=10.0)
     s = sub.add_parser("sample")
