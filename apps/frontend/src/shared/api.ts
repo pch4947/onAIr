@@ -6,6 +6,7 @@ import type {
   BoardComment,
   BoardPost,
   BroadcastStateResponse,
+  Caption,
   CurrentVote,
   LikeStatus,
   MusicQueueResponse,
@@ -51,6 +52,16 @@ export async function getBroadcastState(stationId: string): Promise<BroadcastSta
     throw new ApiError(res.status, `GET ${path} failed: ${res.status}`)
   }
   return res.json() as Promise<BroadcastStateResponse>
+}
+
+// 청취 화면 자막 (#435) — 방송 소리와 같은 공개 정보라 로그인이 필요 없다
+export async function getCaptions(stationId: string): Promise<{ captions: Caption[] }> {
+  const path = stationPath(stationId, '/captions')
+  const res = await fetch(`${API_BASE}${path}`)
+  if (!res.ok) {
+    throw new ApiError(res.status, `GET ${path} failed: ${res.status}`)
+  }
+  return res.json() as Promise<{ captions: Caption[] }>
 }
 
 // 청취 화면의 DJ 정보 창 (#353) — 로그인(게스트 포함)한 청취자 누구나

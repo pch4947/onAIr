@@ -8,6 +8,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Text = Annotated[str, Field(min_length=1, max_length=256)]
+# 멘트 대본 원문 — 청취 화면 자막 (#435). 엔진이 켤 때만 싣는 선택 필드다. 상한을 넘으면 멘트가 통째로
+# 버려지므로 이야기 덩어리(600자 안팎)보다 넉넉하게 둔다
+Script = Annotated[str, Field(min_length=1, max_length=5000)]
 CONTRACT_VERSIONS = ("1", "2")
 
 
@@ -27,6 +30,7 @@ class Segment(BaseModel):
     # 계약 v2 (10.5절). v1 세그먼트는 둘 다 None이고, v2는 request_ref가 None이다
     input_refs: list[Text] | None = None
     reflection_levels: dict[Text, Annotated[int, Field(ge=1, le=4)]] | None = None
+    text: Script | None = None
 
 
 class SegmentV2(BaseModel):
@@ -44,11 +48,21 @@ class SegmentV2(BaseModel):
     created_at: Annotated[float, Field(ge=0)]
     input_refs: Annotated[list[Text], Field(max_length=16)]
     reflection_levels: dict[Text, Annotated[int, Field(ge=1, le=4)]]
+    text: Script | None = None
 
     def stored(self) -> Segment:
         if set(self.reflection_levels) != set(self.input_refs):
             raise ValueError("reflection_levels_keys")
         return Segment(**self.model_dump(), request_ref=None)
+
+
+def segment_record(segment: Segment) -> dict:
+    """Redis에 저장하는 세그먼트 기록. 대본이 없으면 키를 빼서 #435 이전 기록과 글자까지 같게 둔다 —
+    다시 전달된 세그먼트를 저장된 기록과 견줘 중복을 거르기 때문이다."""
+    record = segment.model_dump()
+    if record['text'] is None:
+        del record['text']
+    return record
 
 
 V1_REQUEST_STATES = ("screened", "queued", "generating", "generated", "rejected", "expired")

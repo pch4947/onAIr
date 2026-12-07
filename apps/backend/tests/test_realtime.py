@@ -106,6 +106,15 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         await self.settle()
         self.assertEqual(socket.take(), [])
 
+    async def test_caption_change_is_announced(self):
+        socket = await self.joined()
+        socket.take()
+        for captions in ([['talk', 8000]], [['talk', 2400]]):  # 새 멘트가 송출을 시작했다, 끊겨서 짧아졌다 (#435)
+            self.current = {**state(), 'caption': captions}
+            self.hub.poke()
+            await self.settle()
+            self.assertEqual(socket.take(), [{'type': 'changed', 'topics': ['caption']}])
+
     async def test_requests_dropping_out_asks_for_a_refetch(self):
         self.current = state([entry('old')])
         socket = await self.joined()
@@ -367,3 +376,12 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(voted['skip'], before['skip'])
         await self.redis.hset(self.prefix + ':skip-state', 'music_a', 'skipping')
         self.assertNotEqual((await self.hub.snapshot())['skip'], voted['skip'])
+
+    async def test_caption_topic_follows_the_publisher(self):
+        before = await self.hub.snapshot()
+        self.assertEqual(before['caption'], ())  # 송출기가 없는 채널
+        self.hub.station.hls = SimpleNamespace(captions=[{'segmentId': 'talk', 'durationMs': 8000}])
+        added = await self.hub.snapshot()
+        self.assertEqual(added['caption'], (('talk', 8000),))
+        self.hub.station.hls.captions[0]['durationMs'] = 2400  # 중간에 끊겼다
+        self.assertNotEqual((await self.hub.snapshot())['caption'], added['caption'])

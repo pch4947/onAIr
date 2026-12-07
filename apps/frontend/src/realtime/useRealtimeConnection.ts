@@ -23,6 +23,7 @@ const TOPIC_QUERY_KEYS: Record<string, string[]> = {
   queue: ['music-queue'],
   vote: ['vote'],
   skip: ['skip'],
+  caption: ['captions'],
 }
 
 // 받은 요청을 목록에 바로 넣는다 — 다시 받지 않는다. 있던 것은 바꾸고 새것은 더해 서버와 같은 순서(작성 시각, ID)로 둔다

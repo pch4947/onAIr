@@ -13,9 +13,12 @@ import {
 import { useCurrentUser } from '@/shared/useCurrentUser'
 import { randomId } from '@/shared/randomId'
 import { updateSettings, useSettings, type ChatFontSize } from '@/shared/settings'
+import { captionStyle } from '@/shared/captionStyle'
 import { AiredToasts } from '@/routes/listen/AiredToasts'
 import { SkipCard } from '@/routes/listen/SkipCard'
 import { useAiredToasts } from '@/routes/listen/useAiredToasts'
+import { useCaptionLine } from '@/routes/listen/useCaptionLine'
+import { CaptionMenu } from '@/routes/listen/CaptionMenu'
 import { CornerGuide } from '@/routes/listen/CornerGuide'
 import { VoteCard } from '@/routes/listen/VoteCard'
 import { isUnauthorizedError, LoginExpiredNotice } from '@/routes/listen/LoginExpiredNotice'
@@ -149,7 +152,10 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
   const apiBase = import.meta.env.VITE_API_BASE_URL || window.location.origin
   const hlsPath = import.meta.env.VITE_HLS_URL || stream?.hlsUrl
   const hlsUrl = stream?.status === 'ready' && hlsPath ? new URL(hlsPath, apiBase).href : null
-  const { audioRef, isPlaying, error: playbackError, togglePlay } = useLivePlayback(hlsUrl, { autoplay: settings.autoplay })
+  const { audioRef, isPlaying, error: playbackError, togglePlay, getPlayingTime } = useLivePlayback(
+    hlsUrl, { autoplay: settings.autoplay })
+  // DJ 대본 자막 (#435). 재생 위치로 줄을 고르므로 멈춰 있거나 곡·무음이 나갈 때는 null이다
+  const captionLine = useCaptionLine(stationId, getPlayingTime, settings.captions && Boolean(hlsUrl))
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume
@@ -364,6 +370,7 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
                 {replaySave}
               </div>
               <div className="flex shrink-0 items-center gap-2">
+                <CaptionMenu onDark={false} />
                 {chatToggle(false)}
                 <StationStopButton stationId={stationId} userId={currentUser?.id} />
               </div>
@@ -397,6 +404,7 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
                 {replaySave}
               </div>
               <div className="flex items-center gap-2 text-[11px] text-nav-inactive">
+                <CaptionMenu onDark />
                 {chatToggle(true)}
                 <StationStopButton stationId={stationId} userId={currentUser?.id} />
                 <span className="hidden sm:inline">{CONNECTION_STATUS_LABEL[connectionStatus]}</span>
@@ -416,11 +424,28 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
               </div>
             )}
 
-            <div className={`pointer-events-none absolute inset-0 items-center justify-center md:flex ${chatHidden ? 'flex' : 'hidden'}`}>
-              <div className="flex size-20 items-center justify-center rounded-xl bg-album md:size-30">
-                <span className="text-2xl text-thumbnail-icon md:text-4xl">♪</span>
-              </div>
+            {/* 방송 화면 가운데 — DJ가 말하는 동안은 자막(#435), 아니면 앨범 자리 */}
+            <div className={`pointer-events-none absolute inset-0 items-center justify-center px-6 pb-12 md:flex md:px-16 md:pb-0 ${chatHidden ? 'flex' : 'hidden'}`}>
+              {captionLine ? (
+                <p className={`max-w-3xl text-center text-lg font-semibold leading-relaxed text-balance break-keep wrap-break-word md:text-2xl ${
+                  captionStyle(settings.captionColor, settings.captionBackground, 'px-4 py-1.5 md:px-5 md:py-2')}`}>
+                  {captionLine.text}
+                </p>
+              ) : (
+                <div className="flex size-20 items-center justify-center rounded-xl bg-album md:size-30">
+                  <span className="text-2xl text-thumbnail-icon md:text-4xl">♪</span>
+                </div>
+              )}
             </div>
+            {/* 모바일에서 채팅을 켜 둔 때는 방송 화면 없이 컨트롤 띠만 있다 — 그 위에 두 줄 높이로 띄운다 */}
+            {captionLine && !chatHidden && (
+              <div className="flex h-12 items-center justify-center px-4 pt-1 md:hidden">
+                <p className={`line-clamp-2 text-center text-[13px] font-semibold leading-snug text-balance break-keep wrap-break-word ${
+                  captionStyle(settings.captionColor, settings.captionBackground, 'px-2 py-0.5')}`}>
+                  {captionLine.text}
+                </p>
+              </div>
+            )}
 
             <audio ref={audioRef} />
             {playbackError && <p role="alert" className="px-4 pt-2 text-sm text-red-300 md:absolute md:bottom-36 md:left-4 md:p-0">{playbackError}</p>}

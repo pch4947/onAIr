@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from redis.exceptions import RedisError
 
 from .auth import get_broadcast_host
-from .messaging.contracts import Segment, validate_audio
+from .messaging.contracts import Segment, segment_record, validate_audio
 from .song_fit import song_fits
 from .station_runtime import station_runtime
 from .stations import User
@@ -655,7 +655,7 @@ class MusicService:
                     self.prefix + ':tracks', self.prefix + ':track-plan', f'engine:{self.settings.station_id}:in',
                     self.prefix + ':playlist', self.prefix + ':playlist-order',
                     self.prefix + ':requests', self.prefix + ':request-history:' + segment_id,
-                    segment_id, json.dumps(segment.model_dump(), sort_keys=True, ensure_ascii=False),
+                    segment_id, json.dumps(segment_record(segment), sort_keys=True, ensure_ascii=False),
                     json.dumps(result), owner, json.dumps(event), self.settings.station_id, str(time.time()),
                     generation, str(created_at) if created_at is not None else '',
                     json.dumps(entry, ensure_ascii=False) if entry else '',

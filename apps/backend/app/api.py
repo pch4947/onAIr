@@ -89,8 +89,10 @@ async def broadcast_queue(request: Request):
             count = await request.app.state.redis.llen(prefix + ":queue")
     except (RedisError, TimeoutError):
         raise HTTPException(503, "Redis unavailable") from None
+    # 로그인 없이 열린 경로라 대본(#435)은 뺀다 — 아직 방송되지 않은 멘트의 대본이 미리 보이면 안 된다
     return {"station_id": station.station_id, "count": count,
-            "segments": [json.loads(item) for item in items if item]}
+            "segments": [{key: value for key, value in json.loads(item).items() if key != 'text'}
+                         for item in items if item]}
 
 
 @router.get("/stations/{station_id}/requests/{request_id}/state")
@@ -244,6 +246,16 @@ async def presence_heartbeat(station_id: str, body: PresenceInput, request: Requ
             await station.presence.heartbeat(body.clientId, time.time())
     except (RedisError, TimeoutError):
         raise HTTPException(503, "Redis unavailable") from None
+
+
+@router.get("/stations/{station_id}/captions")
+async def captions(request: Request, response: Response):
+    """청취 화면 자막 (#435) — 최근에 송출을 시작한 멘트의 대본. startedAt은 그 멘트 첫 조각의 HLS PROGRAM-DATE-TIME
+    (Unix 초)이라 화면은 자기 재생 위치와 견줘 지금 문장을 고른다. 송출 지연(약 5초)만큼 소리보다 먼저 받는다."""
+    station = current_station(request)
+    response.headers["Cache-Control"] = "no-store"
+    hls = station.hls if request.app.state.settings.hls_enabled else None
+    return {"captions": hls.recent_captions() if hls is not None else []}
 
 
 @router.get("/stations/{station_id}/stream/state")

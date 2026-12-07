@@ -3,6 +3,8 @@
 import { useSyncExternalStore } from 'react'
 
 export type ChatFontSize = 'small' | 'normal' | 'large'
+export type CaptionColor = 'white' | 'yellow' | 'sky' | 'black'
+export type CaptionBackground = 'none' | 'dim' | 'black' | 'white'
 
 export interface DisplaySettings {
   volume: number
@@ -10,6 +12,10 @@ export interface DisplaySettings {
   chatHidden: boolean
   chatFontSize: ChatFontSize
   airedToast: boolean
+  // 방송 화면에 DJ 대본 자막을 띄운다 (#435). 글자 색과 자막 뒤 배경도 고른다
+  captions: boolean
+  captionColor: CaptionColor
+  captionBackground: CaptionBackground
 }
 
 export const DEFAULT_SETTINGS: DisplaySettings = {
@@ -18,10 +24,15 @@ export const DEFAULT_SETTINGS: DisplaySettings = {
   chatHidden: false,
   chatFontSize: 'normal',
   airedToast: true,
+  captions: true,
+  captionColor: 'white',
+  captionBackground: 'none',
 }
 
 const STORAGE_KEY = 'onair:display-settings'
 const FONT_SIZES: ChatFontSize[] = ['small', 'normal', 'large']
+export const CAPTION_COLORS: CaptionColor[] = ['white', 'yellow', 'sky', 'black']
+export const CAPTION_BACKGROUNDS: CaptionBackground[] = ['none', 'dim', 'black', 'white']
 
 // 예전 값이나 손으로 고친 값이 들어 있어도 항목마다 따로 검사해, 잘못된 항목만 기본값으로 둔다
 function parse(raw: string | null): DisplaySettings {
@@ -30,13 +41,18 @@ function parse(raw: string | null): DisplaySettings {
     const value: unknown = raw ? JSON.parse(raw) : {}
     if (value && typeof value === 'object') saved = value
   } catch { /* 깨진 값은 버린다 */ }
-  const bool = (key: 'autoplay' | 'chatHidden' | 'airedToast') =>
+  const bool = (key: 'autoplay' | 'chatHidden' | 'airedToast' | 'captions') =>
     typeof saved[key] === 'boolean' ? saved[key] : DEFAULT_SETTINGS[key]
   const volume = typeof saved.volume === 'number' && saved.volume >= 0 && saved.volume <= 1
     ? saved.volume : DEFAULT_SETTINGS.volume
-  const chatFontSize = FONT_SIZES.includes(saved.chatFontSize as ChatFontSize)
-    ? saved.chatFontSize as ChatFontSize : DEFAULT_SETTINGS.chatFontSize
-  return { volume, autoplay: bool('autoplay'), chatHidden: bool('chatHidden'), chatFontSize, airedToast: bool('airedToast') }
+  const oneOf = <K extends 'chatFontSize' | 'captionColor' | 'captionBackground'>(
+    key: K, options: readonly DisplaySettings[K][],
+  ): DisplaySettings[K] => (options.includes(saved[key] as DisplaySettings[K]) ? saved[key] as DisplaySettings[K] : DEFAULT_SETTINGS[key])
+  return {
+    volume, autoplay: bool('autoplay'), chatHidden: bool('chatHidden'), chatFontSize: oneOf('chatFontSize', FONT_SIZES),
+    airedToast: bool('airedToast'), captions: bool('captions'),
+    captionColor: oneOf('captionColor', CAPTION_COLORS), captionBackground: oneOf('captionBackground', CAPTION_BACKGROUNDS),
+  }
 }
 
 function load(): DisplaySettings {

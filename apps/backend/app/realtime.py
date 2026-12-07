@@ -7,8 +7,8 @@
   보내는 코드를 곳곳에 넣는 대신 한곳에서 비교해 빠뜨리는 변경이 없게 했다.
 - 채팅/요청은 바뀐 항목을 데이터째 보낸다({"type": "requests"}). 내 것 여부(mine)는 접속 때 받은 토큰으로
   소켓마다 정하고, 요청자 ID는 보내지 않는다.
-- 방송 상태·대기열·투표는 바뀐 항목 이름만 알린다({"type": "changed"}). 프론트가 기존 API로 다시 받는다 —
-  내가 고른 투표처럼 사용자별 값은 기존 API에 있다.
+- 방송 상태·대기열·투표·곡 넘기기·자막은 바뀐 항목 이름만 알린다({"type": "changed"}). 프론트가 기존 API로
+  다시 받는다 — 내가 고른 투표처럼 사용자별 값은 기존 API에 있다.
 """
 import asyncio
 import contextlib
@@ -33,7 +33,9 @@ TICK_SECONDS = 0.5
 PING_SECONDS = 20
 AUTH_WAIT_SECONDS = 5
 SEND_TIMEOUT_SECONDS = 2
-ALL_TOPICS = ('broadcast', 'requests', 'queue', 'vote', 'skip')
+ALL_TOPICS = ('broadcast', 'requests', 'queue', 'vote', 'skip', 'caption')
+# 항목 이름만 알리는 것들 (requests는 데이터째 보낸다)
+CHANGED_TOPICS = ('broadcast', 'queue', 'vote', 'skip', 'caption')
 
 
 class StationHub:
@@ -144,10 +146,13 @@ class StationHub:
                       current_song['segment_id'] if current_song else None),
             'vote': vote_key,
             'skip': (current_song['segment_id'] if current_song else None, skip_votes, skip_state, viewers),
+            # 자막 (#435) — 새 멘트가 송출을 시작했거나, 끊겨서 길이가 줄었을 때
+            'caption': tuple((caption['segmentId'], caption['durationMs'])
+                             for caption in getattr(hls, 'captions', ())),
         }
 
     async def publish(self, before: dict, after: dict, skip=frozenset()):
-        topics = [topic for topic in ('broadcast', 'queue', 'vote', 'skip') if before.get(topic) != after.get(topic)]
+        topics = [topic for topic in CHANGED_TOPICS if before.get(topic) != after.get(topic)]
         changed = [entry for request_id, entry in after['requests'].items()
                    if before['requests'].get(request_id) != entry]
         # 새 방송이 시작되면 지난 방송 요청이 목록에서 빠진다 — 빠진 것은 목록을 다시 받게 한다
