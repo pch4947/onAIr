@@ -142,7 +142,7 @@ FastAPI가 엔진의 Redis 이벤트를 받아 방송 큐에 저장하고, FFmpe
 - 방송 생성(`POST /api/stations`)은 설정한 채널 중 비어 있거나 끝난 첫 채널에 만듭니다. 진행 중인 방송이 있는 사용자는 409(`detail.station_id`에 그 방송), 모든 채널이 사용 중이면 503(`Retry-After: 30`)입니다. 같은 `Idempotency-Key`로 다시 보내면 같은 방송을 돌려줍니다.
 - `GET /api/stations`: 로그인 필수. 진행 중인 방송 목록(`station_id`, `status`, `dj_name`, `topic`, `format`, `hls_url`, `hls_ready`, `listeners`, `created_at`, 내 방송 여부 `mine`). 끝난 방송과 빈 채널은 뺍니다. `GET /api/stations/mine`: 내가 진행 중인 방송, 없으면 `{station: null}`.
 - 방송 생성(`POST /api/stations`)과 페르소나 초안·검사(`POST /api/personas/drafts`, `/check`)는 일반 회원과 어드민, 그리고 데모 기간에는 게스트도 쓸 수 있습니다(`app/auth.py`의 `GUESTS_CAN_BROADCAST = True`; `False`로 바꾸면 게스트는 403).
-- 게스트가 나가면(`POST /api/auth/logout`) 진행 중인 그 게스트의 방송을 먼저 끄고 계정을 지웁니다. 계정이 지워지면 그 방송을 끌 사람이 없기 때문입니다. 나가지 않고 창만 닫으면 방송은 계속되고, 토큰이 끝나는 24시간 뒤에는 끌 수 없게 됩니다.
+- 게스트가 나가면(`POST /api/auth/logout`) 진행 중인 그 게스트의 방송을 먼저 끄고 계정을 지웁니다. 계정이 지워지면 그 방송을 끌 사람이 없어, 방송 시간(30~60분)이 끝날 때까지 채널을 차지하기 때문입니다. 창만 닫고 나가면 방송은 정해진 방송 시간이 지나 저절로 끝납니다.
 - `/api/auth/me`의 `isGuest`, `isAdmin`으로 구분합니다. 실제 핀은 `.env`나 서버 환경변수에만 둡니다.
 
 ## 실행 (Windows PowerShell)
