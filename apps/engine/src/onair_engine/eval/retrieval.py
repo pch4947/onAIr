@@ -345,41 +345,62 @@ def load_labels(path: Path) -> dict[str, dict[str, int]]:
 
 # ---------------------------------------------------------------- 사람 채점
 
+def stratum(row: dict) -> tuple[int, bool]:
+    """사람 채점을 전체로 넓힐 때의 층 — LLM 점수와 세 판정이 모두 같았는가.
+
+    판정이 갈린 쌍은 전체의 12%뿐이지만 사람과 어긋나기 쉽다. 층마다 따로 재고 전체에서의 크기로 가중한다.
+    """
+    return row["grade"], len(set(row["votes"])) == 1
+
+
 def sample(args: argparse.Namespace) -> int:
-    """사람이 채점할 표본 — 질의 갈래와 LLM 점수가 고루 섞이게, 판정이 갈린 쌍을 조금 더 넣는다."""
+    """사람이 채점할 표본 — 층(LLM 점수 × 판정 일치)마다 같은 수를, 층 안에서는 질의 갈래가 고루 섞이게 뽑는다.
+
+    0점이 압도적으로 많아 그냥 뽑으면 1·2점이 거의 안 들어온다. 그래서 층마다 같은 수를 뽑고, 일치도를 낼 때
+    층의 크기로 가중한다 (agree). 이미 채점한 쌍(--exclude)은 다시 뽑지 않는다.
+    """
     queries = {q.id: q for q in load_queries(args.dir / "queries.yaml")}
     items = {i.id: i for i in load_items(args.bank)}
     rows = [json.loads(line) for line in (args.dir / f"labels.{args.format}.jsonl").read_text(encoding="utf-8").splitlines()]
+    seen = {(h["qid"], h["item"]) for path in args.exclude for h in json.loads(Path(path).read_text(encoding="utf-8"))}
     rng = random.Random(args.seed)
     rng.shuffle(rows)
-    cells: dict[tuple[str, int], list[dict]] = defaultdict(list)
+    cells: dict[tuple[int, bool], dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
     for row in rows:
-        if row["qid"] in queries:
-            cells[(queries[row["qid"]].kind, row["grade"])].append(row)
-    # 0점이 압도적으로 많다 — 칸마다 같은 수를 뽑아 1·2점의 일치도도 잴 수 있게 한다
+        fresh = row["qid"] in queries and (row["qid"], row["item"]) not in seen
+        if fresh and (args.unanimous == "any" or stratum(row)[1] == (args.unanimous == "yes")):
+            cells[stratum(row)][queries[row["qid"]].kind].append(row)
     per = max(1, args.n // len(cells))
     picked: list[dict] = []
-    for cell in cells.values():
-        split = sorted(cell, key=lambda r: len(set(r["votes"])) == 1)  # 갈린 것 먼저
-        picked += split[:per]
+    for by_kind in cells.values():
+        got: list[dict] = []
+        while len(got) < per and any(by_kind.values()):  # 갈래를 돌아가며 하나씩
+            for kind in KINDS:
+                if by_kind.get(kind) and len(got) < per:
+                    got.append(by_kind[kind].pop())
+        picked += got
     rng.shuffle(picked)
     pairs = [{"qid": r["qid"], "item": r["item"], "query": queries[r["qid"]].text,
               "title": items[r["item"]].title, "points": list(items[r["item"]].points)} for r in picked]
-    out = args.work / "label.html"
+    out = args.work / args.out
     args.work.mkdir(parents=True, exist_ok=True)
     out.write_text(LABEL_PAGE.replace("__PAIRS__", json.dumps(pairs, ensure_ascii=False))
                    .replace("__SYSTEM__", json.dumps(LABEL_SYSTEM.split("JSON 하나만")[0].strip(), ensure_ascii=False)),
                    encoding="utf-8", newline="\n")
-    print(f"{out}: {len(pairs)}쌍 (칸 {len(cells)}개 × 최대 {per})")
+    print(f"{out}: {len(pairs)}쌍 (층 {len(cells)}개 × 최대 {per})")
     return 0
 
 
-def weighted_kappa(a: list[int], b: list[int], n: int = 3) -> float:
-    """가중 카파(제곱 가중) — 0점과 2점이 갈린 것을 0점과 1점이 갈린 것보다 무겁게 친다."""
-    total = len(a)
+def weighted_kappa(a: list[int], b: list[int], n: int = 3, weights: list[float] | None = None) -> float:
+    """가중 카파(제곱 가중) — 0점과 2점이 갈린 것을 0점과 1점이 갈린 것보다 무겁게 친다.
+
+    weights는 쌍마다의 무게 — 층별로 뽑은 표본을 전체 크기로 넓힐 때 쓴다.
+    """
+    weights = weights or [1.0] * len(a)
+    total = sum(weights)
     obs = [[0.0] * n for _ in range(n)]
-    for x, y in zip(a, b, strict=True):
-        obs[x][y] += 1
+    for x, y, w in zip(a, b, weights, strict=True):
+        obs[x][y] += w
     ra = [sum(obs[i]) for i in range(n)]
     rb = [sum(obs[i][j] for i in range(n)) for j in range(n)]
     w = [[(i - j) ** 2 / (n - 1) ** 2 for j in range(n)] for i in range(n)]
@@ -389,17 +410,41 @@ def weighted_kappa(a: list[int], b: list[int], n: int = 3) -> float:
 
 
 def agree(args: argparse.Namespace) -> int:
-    human = json.loads(Path(args.human).read_text(encoding="utf-8"))
-    labels = load_labels(args.dir / f"labels.{args.format}.jsonl")
-    pairs = [(h["grade"], labels[h["qid"]][h["item"]]) for h in human if h["item"] in labels.get(h["qid"], {})]
-    hs, ls = [p[0] for p in pairs], [p[1] for p in pairs]
-    lines = [f"사람 대 LLM: {len(pairs)}쌍",
-             f"- 점수가 같음: {sum(h == lv for h, lv in pairs) / len(pairs):.0%}",
-             f"- 가중 카파: {weighted_kappa(hs, ls):.2f}",
-             f"- 2점인가(바로 쓸 수 있나)가 같음: {sum((h == 2) == (lv == 2) for h, lv in pairs) / len(pairs):.0%}",
-             f"- 1점 이상인가(관련 있나)가 같음: {sum((h >= 1) == (lv >= 1) for h, lv in pairs) / len(pairs):.0%}",
-             "", "| 사람 \\ LLM | 0 | 1 | 2 |", "|---|---|---|---|"]
-    c = Counter(pairs)
+    """사람 채점과 LLM 정답의 일치도 — 표본 그대로와, 층의 크기로 가중해 전체로 넓힌 값."""
+    rows = {(r["qid"], r["item"]): r for r in map(json.loads, (args.dir / f"labels.{args.format}.jsonl")
+                                                   .read_text(encoding="utf-8").splitlines())}
+    human: dict[tuple[str, str], int] = {}
+    for path in args.human:
+        for h in json.loads(Path(path).read_text(encoding="utf-8")):
+            if (h["qid"], h["item"]) in rows:
+                human[(h["qid"], h["item"])] = h["grade"]
+    population = Counter(stratum(r) for r in rows.values())
+    sampled = Counter(stratum(rows[key]) for key in human)
+    pairs = [(g, rows[key]["grade"], population[stratum(rows[key])] / sampled[stratum(rows[key])])
+             for key, g in human.items()]
+    covered = sum(population[s] for s in sampled)
+
+    def rates(ws: list[float]) -> list[str]:
+        total = sum(ws)
+        same = lambda f: sum(w for (h, lv, _), w in zip(pairs, ws, strict=True) if f(h, lv)) / total
+        return [f"{same(lambda h, lv: h == lv):.0%}",
+                f"{weighted_kappa([p[0] for p in pairs], [p[1] for p in pairs], weights=ws):.2f}",
+                f"{same(lambda h, lv: (h == 2) == (lv == 2)):.0%}",
+                f"{same(lambda h, lv: (h >= 1) == (lv >= 1)):.0%}"]
+
+    lines = [f"사람 대 LLM: {len(pairs)}쌍 — 층 {len(sampled)}개가 전체 {len(rows)}쌍 중 {covered}쌍({covered / len(rows):.0%})을 덮는다",
+             "", "| | 점수가 같음 | 가중 카파 | 2점인가가 같음 | 1점 이상인가가 같음 |", "|---|---|---|---|---|",
+             "| 표본 그대로 | " + " | ".join(rates([1.0] * len(pairs))) + " |",
+             f"| 전체로 넓힘 (층 크기로 가중{'' if covered == len(rows) else ', 덮은 층만 — 아직 믿지 않는다'}) | "
+             + " | ".join(rates([p[2] for p in pairs])) + " |",
+             "", "| 층 (LLM 점수, 판정) | 전체 | 표본 | 점수가 같음 | 사람 평균 |", "|---|---|---|---|---|"]
+    for s in sorted(population):
+        got = [(h, lv) for (h, lv, _), key in zip(pairs, human, strict=True) if stratum(rows[key]) == s]
+        lines.append(f"| {s[0]}점, {'일치' if s[1] else '갈림'} | {population[s]} | {len(got)} | "
+                     + (f"{sum(h == lv for h, lv in got) / len(got):.0%} | {sum(h for h, _ in got) / len(got):.2f} |"
+                        if got else "- | - |"))
+    lines += ["", "| 사람 \\ LLM (표본) | 0 | 1 | 2 |", "|---|---|---|---|"]
+    c = Counter((h, lv) for h, lv, _ in pairs)
     lines += [f"| {h} | {c[(h, 0)]} | {c[(h, 1)]} | {c[(h, 2)]} |" for h in range(3)]
     print("\n".join(lines))
     return 0
@@ -574,8 +619,11 @@ def cli() -> int:
     s = sub.add_parser("sample")
     s.add_argument("--n", type=int, default=150)
     s.add_argument("--seed", type=int, default=421)
+    s.add_argument("--unanimous", choices=["any", "yes", "no"], default="any", help="판정이 모두 같았던 쌍만(yes)·갈린 쌍만(no)")
+    s.add_argument("--exclude", nargs="*", default=[], help="이미 채점한 human.json들")
+    s.add_argument("--out", default="label.html")
     a = sub.add_parser("agree")
-    a.add_argument("human")
+    a.add_argument("human", nargs="+", help="사람 채점 파일들 (같은 쌍이면 뒤의 것)")
     sub.add_parser("score")
     args = parser.parse_args()
     if sys.platform == "win32":
