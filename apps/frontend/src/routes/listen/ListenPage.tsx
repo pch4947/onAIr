@@ -28,7 +28,7 @@ import {
   SongRequestAddIcon, ViewIcon, VolumeIcon,
 } from '@/routes/listen/icons'
 import { DjInfoModal } from '@/routes/listen/DjInfoModal'
-import { STATUS_VARIANT_CLASS, statusLabel, statusNote, statusVariant } from '@/routes/listen/requestStatus'
+import { displayStatus, STATUS_VARIANT_CLASS, statusLabel, statusNote, statusVariant } from '@/routes/listen/requestStatus'
 import { STATION_INFO } from '@/routes/listen/mock'
 import type { ConnectionStatus } from '@/realtime/client'
 import type { StreamStatus } from '@/shared/types'
@@ -158,6 +158,11 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
   const submitRequestMutation = useMutation({ mutationFn: submitRequest })
   const bookmarkLiveMutation = useMutation({ mutationFn: (sessionId: string) => bookmarkReplay(sessionId) })
 
+  const musicQueue = musicQueueQuery.data?.queue ?? []
+  const nowPlaying = musicQueueQuery.data?.nowPlaying ?? null
+  // 지금 청취자가 듣는 곡의 신청 ID — 채팅창 신청곡은 곡과 같은 ID다
+  const playingRequestId = nowPlaying ? (nowPlaying.request_id ?? nowPlaying.segment_id) : null
+
   // 서버가 이번 방송 요청만 준다 (#250)
   const allRequests = requestsQuery.data?.requests ?? []
   const chatMessages = allRequests.map((item) => ({
@@ -166,13 +171,11 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
     mine: Boolean(item.mine),
     text: item.prompt,
     kind: item.kind,
-    status: item.status,
+    status: displayStatus(item.kind, item.id, item.status, playingRequestId),
     trackTitle: item.trackTitle,
     trackArtist: item.trackArtist,
     trackThumbnailUrl: item.trackThumbnailUrl,
   }))
-  const musicQueue = musicQueueQuery.data?.queue ?? []
-  const nowPlaying = musicQueueQuery.data?.nowPlaying ?? null
   const airedToasts = useAiredToasts(requestsQuery.data?.requests, settings.airedToast)
 
   const chatListRef = useRef<HTMLUListElement>(null)
@@ -533,9 +536,9 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
                         <span className="shrink-0">님의 신청곡</span>
                       </span>
                       <span
-                        className={`shrink-0 rounded-xl px-2 py-0.5 text-[10px] font-semibold text-white ${STATUS_VARIANT_CLASS[statusVariant(message.kind, message.status)]}`}
+                        className={`shrink-0 rounded-xl px-2 py-0.5 text-[10px] font-semibold text-white ${STATUS_VARIANT_CLASS[statusVariant(message.status)]}`}
                       >
-                        {statusLabel(message.kind, message.status)}
+                        {statusLabel(message.status)}
                       </span>
                     </div>
                     {message.trackTitle ? (
@@ -574,9 +577,9 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
                         <span className="shrink-0">님의 사연</span>
                       </span>
                       <span
-                        className={`shrink-0 rounded-xl px-2 py-0.5 text-[10px] font-semibold text-white ${STATUS_VARIANT_CLASS[statusVariant(message.kind, message.status)]}`}
+                        className={`shrink-0 rounded-xl px-2 py-0.5 text-[10px] font-semibold text-white ${STATUS_VARIANT_CLASS[statusVariant(message.status)]}`}
                       >
-                        {statusLabel(message.kind, message.status)}
+                        {statusLabel(message.status)}
                       </span>
                     </div>
                     <p className="wrap-break-word text-text">{message.text}</p>
