@@ -21,8 +21,9 @@ export function MyPageTabPage() {
       <Sidebar active="mypage" />
 
       <main className="flex-1 bg-surface p-4 pb-24 md:p-8 md:pb-8">
-        <header className="mb-6 flex items-start justify-between">
-          <div className="flex flex-col gap-1">
+        {/* 설명이 길어도 로그아웃 버튼은 줄지 않는다 — 줄면 한글이 글자 사이에서 끊겨 "로그아/웃"이 된다 */}
+        <header className="mb-6 flex items-start justify-between gap-4">
+          <div className="flex min-w-0 flex-col gap-1">
             <button
               type="button"
               onClick={() => navigate('/mypage')}
@@ -32,12 +33,12 @@ export function MyPageTabPage() {
               ←
             </button>
             <h1 className="text-lg font-semibold text-text md:text-2xl">{activeTabConfig.label}</h1>
-            <p className="text-[13px] text-text-muted">{activeTabConfig.subtitle}</p>
+            <p className="text-[13px] text-text-muted break-keep">{activeTabConfig.subtitle}</p>
           </div>
           <button
             type="button"
             onClick={handleLogout}
-            className="rounded-md border border-field-border px-3.5 py-2 text-xs font-semibold text-text-muted"
+            className="shrink-0 whitespace-nowrap rounded-md border border-field-border px-3.5 py-2 text-xs font-semibold text-text-muted"
           >
             로그아웃
           </button>
