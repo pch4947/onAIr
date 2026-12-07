@@ -201,7 +201,7 @@ async def search_before_broadcast(body: TrackSearchInput, request: Request,
                                   host: Annotated[dict, Depends(get_broadcast_host)]):
     """방송 만들기 화면에서 첫 노래를 검색으로 고른다 (#346). 방송이 아직 없어 방송별 검색을 쓸 수 없다.
 
-    방송을 만들 수 있는 계정만 쓴다(게스트 403). 응답은 방송별 검색과 같고, 고른 후보의 url을 first_song_url로 보낸다.
+    방송을 만들 수 있는 계정만 쓴다(auth.get_broadcast_host). 응답은 방송별 검색과 같고, 고른 후보의 url을 first_song_url로 보낸다.
     """
     limit_searches(request, host)
     return TrackSearchResult(candidates=await search_youtube(request.app.state.settings, body.query))

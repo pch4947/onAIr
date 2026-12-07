@@ -1,4 +1,4 @@
-"""Broadcast creation on a free channel (non-guest users, one live broadcast each) and engine REST bridge."""
+"""Broadcast creation on a free channel (members, admins and, while auth.GUESTS_CAN_BROADCAST, guests; one live broadcast each) and engine REST bridge."""
 import asyncio
 import hashlib
 import json

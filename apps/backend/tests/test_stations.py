@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 import uuid
 import hashlib
 from pydantic import ValidationError
@@ -228,15 +228,17 @@ class StationApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.get('/api/voices')).status_code, 401)
             self.assertEqual((await client.post('/api/stations', json=BODY, headers={'Idempotency-Key': 'one'})).status_code, 401)
             app.dependency_overrides[get_current_user] = lambda: {'id': 'u1', 'kind': 'guest'}
-            for path, body, headers in (('/api/stations', BODY, {'Idempotency-Key': 'one'}),
-                                        ('/api/personas/drafts', {'form': {}}, {}),
-                                        ('/api/personas/check', {'persona': {}}, {})):
-                with self.subTest(path=path):
-                    self.assertEqual((await client.post(path, json=body, headers=headers)).status_code, 403)
-            self.assertEqual((await client.get('/api/voices')).status_code, 200)
+            # 게스트 방송을 다시 막으면(GUESTS_CAN_BROADCAST = False) 방송 생성과 페르소나 초안·검사가 403이다
+            with patch('app.auth.GUESTS_CAN_BROADCAST', False):
+                for path, body, headers in (('/api/stations', BODY, {'Idempotency-Key': 'one'}),
+                                            ('/api/personas/drafts', {'form': {}}, {}),
+                                            ('/api/personas/check', {'persona': {}}, {})):
+                    with self.subTest(path=path):
+                        self.assertEqual((await client.post(path, json=body, headers=headers)).status_code, 403)
+                self.assertEqual((await client.get('/api/voices')).status_code, 200)
             default_runtime(app).stations.create.assert_not_awaited()
-            # kind가 없는 계정은 게스트 도입 전에 가입한 일반 회원이다
-            for kind in ('admin', None):
+            # kind가 없는 계정은 게스트 도입 전에 가입한 일반 회원이다. 데모 기간에는 게스트도 만든다
+            for kind in ('admin', None, 'guest'):
                 app.dependency_overrides[get_current_user] = lambda kind=kind: {'id': 'u1', 'kind': kind}
                 with self.subTest(kind=kind):
                     self.assertEqual((await client.post('/api/stations', json=BODY, headers={'Idempotency-Key': 'one'})).status_code, 202)

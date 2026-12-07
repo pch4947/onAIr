@@ -72,7 +72,7 @@ Lavalink(OAuth + remoteCipher) 다운로드 → MP3 변환 → 기존 Redis 큐 
   - 예: `Nick Drake - Pink Moon (Official Music Video)` / `NickDrakeVEVO` → 제목 `Pink Moon`, 가수 `Nick Drake`.
   - 곡 검색 결과(`POST .../tracks/search`)는 고를 때 구별할 수 있게 영상 제목 그대로 보여 줍니다.
   - 곡 검색은 세 곳에 있고 응답이 같습니다: 방송 중 신청곡(`POST /api/stations/{id}/tracks/search`, 로그인),
-    방송 만들기의 첫 노래(`POST /api/tracks/search`, 게스트 제외), 게시판 글의 듣고 싶은 곡(`POST /api/board/tracks/search`, 게스트 포함).
+    방송 만들기의 첫 노래(`POST /api/tracks/search`, 방송을 만들 수 있는 계정), 게시판 글의 듣고 싶은 곡(`POST /api/board/tracks/search`, 게스트 포함).
     게시판 글은 고른 후보의 `url`을 `songRequestUrl`로 저장합니다.
   - **검색 한도**: 사용자당 60초에 10번입니다(`app/music.py`의 `SEARCH_LIMIT`·`SEARCH_WINDOW_SEC`). 세 곳이 한도를 함께 쓰고,
     넘으면 검색하지 않고 429 `{"detail": {"code": "search_limit"}}`와 `Retry-After`를 돌려줍니다.
@@ -141,7 +141,8 @@ FastAPI가 엔진의 Redis 이벤트를 받아 방송 큐에 저장하고, FFmpe
 - 게스트·어드민 계정은 `.invalid` 도메인 키로 저장해 일반 가입·이메일 로그인과 겹치지 않습니다. 어드민 닉네임은 다른 가입·게스트 참가에서 쓸 수 없습니다.
 - 방송 생성(`POST /api/stations`)은 설정한 채널 중 비어 있거나 끝난 첫 채널에 만듭니다. 진행 중인 방송이 있는 사용자는 409(`detail.station_id`에 그 방송), 모든 채널이 사용 중이면 503(`Retry-After: 30`)입니다. 같은 `Idempotency-Key`로 다시 보내면 같은 방송을 돌려줍니다.
 - `GET /api/stations`: 로그인 필수. 진행 중인 방송 목록(`station_id`, `status`, `dj_name`, `topic`, `format`, `hls_url`, `hls_ready`, `listeners`, `created_at`, 내 방송 여부 `mine`). 끝난 방송과 빈 채널은 뺍니다. `GET /api/stations/mine`: 내가 진행 중인 방송, 없으면 `{station: null}`.
-- 방송 생성(`POST /api/stations`)과 페르소나 초안·검사(`POST /api/personas/drafts`, `/check`)는 일반 회원과 어드민이 쓸 수 있고 게스트는 403입니다. 게스트는 청취, 요청 입력, 게시판을 씁니다.
+- 방송 생성(`POST /api/stations`)과 페르소나 초안·검사(`POST /api/personas/drafts`, `/check`)는 일반 회원과 어드민, 그리고 데모 기간에는 게스트도 쓸 수 있습니다(`app/auth.py`의 `GUESTS_CAN_BROADCAST = True`; `False`로 바꾸면 게스트는 403).
+- 게스트가 나가면(`POST /api/auth/logout`) 진행 중인 그 게스트의 방송을 먼저 끄고 계정을 지웁니다. 계정이 지워지면 그 방송을 끌 사람이 없기 때문입니다. 나가지 않고 창만 닫으면 방송은 계속되고, 토큰이 끝나는 24시간 뒤에는 끌 수 없게 됩니다.
 - `/api/auth/me`의 `isGuest`, `isAdmin`으로 구분합니다. 실제 핀은 `.env`나 서버 환경변수에만 둡니다.
 
 ## 실행 (Windows PowerShell)
