@@ -90,15 +90,15 @@ export function MyPagePage() {
 
         {/* 데스크톱: 탭 전환 한 페이지 */}
         <div className="hidden md:block">
-          <header className="mb-6 flex items-start justify-between">
-            <div className="flex flex-col gap-1">
+          <header className="mb-6 flex items-start justify-between gap-4">
+            <div className="flex min-w-0 flex-col gap-1">
               <h1 className="text-2xl font-semibold text-[#1a1a1f]">개인 페이지</h1>
-              <p className="text-[13px] text-text-muted">{activeTabConfig.subtitle}</p>
+              <p className="text-[13px] text-text-muted break-keep">{activeTabConfig.subtitle}</p>
             </div>
             <button
               type="button"
               onClick={handleLogout}
-              className="rounded-md border border-field-border px-3.5 py-2 text-xs font-semibold text-text-muted"
+              className="shrink-0 whitespace-nowrap rounded-md border border-field-border px-3.5 py-2 text-xs font-semibold text-text-muted"
             >
               로그아웃
             </button>
