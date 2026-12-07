@@ -68,7 +68,7 @@ class SearchApiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(error.status_code, 502)
                 self.assertNotIn('private', error.text)
 
-    async def test_host_searches_before_a_broadcast_exists_and_guests_cannot(self):
+    async def test_host_searches_before_a_broadcast_exists(self):
         """방송 만들기의 첫 노래 검색 (#346): 방송 기록을 읽지 않고, 방송을 만들 수 있는 계정만 쓴다."""
         app = create_app(Settings('127.0.0.1', 3000, lavalink_password='internal-test'))
         app.state.redis = SimpleNamespace(get=AsyncMock(side_effect=AssertionError('no station is read')))
@@ -80,9 +80,10 @@ class SearchApiTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[get_current_user] = lambda: who
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
             with patch('app.music.httpx.AsyncClient', return_value=upstream):
-                self.assertEqual((await client.post(path, json={'query': 'song'})).status_code, 403)
+                with patch('app.auth.GUESTS_CAN_BROADCAST', False):
+                    self.assertEqual((await client.post(path, json={'query': 'song'})).status_code, 403)
                 upstream.get.assert_not_awaited()
-                for kind in ('member', 'admin'):
+                for kind in ('member', 'admin', 'guest'):
                     with self.subTest(kind=kind):
                         who = {'id': 'host', 'kind': kind}
                         response = await client.post(path, json={'query': '  가수 노래  '})

@@ -164,9 +164,13 @@ async def get_current_user(request: Request,
     return user
 
 
+# 데모 기간에는 게스트도 회원처럼 방송을 만든다. 다시 막으려면 False로 바꾼다 (게스트는 403).
+GUESTS_CAN_BROADCAST = True
+
+
 async def get_broadcast_host(user: Annotated[dict, Depends(get_current_user)]) -> dict:
-    """게스트는 청취·입력·게시판까지만 쓴다. 일반 회원과 어드민은 방송을 만들 수 있다."""
-    if user.get("kind") == "guest":
+    """방송을 만들 수 있는 계정: 일반 회원, 어드민, 그리고 GUESTS_CAN_BROADCAST이면 게스트."""
+    if user.get("kind") == "guest" and not GUESTS_CAN_BROADCAST:
         raise HTTPException(403, "Guests cannot create broadcasts")
     return user
 
@@ -251,11 +255,19 @@ async def me(current_user: Annotated[dict, Depends(get_current_user)]):
 
 @router.post("/logout", status_code=204)
 async def logout(request: Request, current_user: Annotated[dict, Depends(get_current_user)]):
-    """JWT는 서버에 남지 않으므로 일반 계정은 할 일이 없다. 게스트 계정은 지워 닉네임도 다시 쓸 수 있게 한다."""
+    """JWT는 서버에 남지 않으므로 일반 계정은 할 일이 없다. 게스트 계정은 지워 닉네임도 다시 쓸 수 있게 한다.
+
+    게스트가 진행 중인 방송은 먼저 끈다. 계정이 지워지면 그 방송을 끌 수 있는 사람이 없어 채널을 계속 차지하기 때문이다.
+    """
     if current_user.get("kind") != "guest":
         return
+    from .stations import channel_records  # stations가 auth를 가져다 쓰므로 여기서 가져온다
+
     try:
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(5):
+            for runtime, record in await channel_records(request):
+                if record and record["owner_id"] == current_user["id"] and record["status"] != "ended":
+                    await runtime.lifecycle.request_stop(current_user["id"], record["created_at"])
             await request.app.state.users.delete_guest(current_user["email"])
     except (RedisError, TimeoutError):
         raise HTTPException(503, "Redis unavailable") from None

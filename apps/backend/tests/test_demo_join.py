@@ -4,6 +4,8 @@ import os
 import time
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
@@ -220,9 +222,38 @@ class LogoutTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
             token = (await client.post('/api/auth/guest', json={'name': '잠깐손님'})).json()['accessToken']
             auth = {'Authorization': f'Bearer {token}'}
-            self.assertEqual((await client.post('/api/auth/logout', headers=auth)).status_code, 204)
+            with patch('app.stations.channel_records', AsyncMock(return_value=[])):
+                self.assertEqual((await client.post('/api/auth/logout', headers=auth)).status_code, 204)
             self.assertEqual((await client.get('/api/auth/me', headers=auth)).status_code, 401)
             self.assertEqual((await client.post('/api/auth/guest', json={'name': '잠깐손님'})).status_code, 201)
+
+    async def test_guest_logout_stops_only_their_live_broadcast(self):
+        """게스트 계정이 지워지면 그 방송을 끌 사람이 없으므로 나갈 때 먼저 끈다."""
+        app = make_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
+            token = (await client.post('/api/auth/guest', json={'name': '방송손님'})).json()['accessToken']
+            auth = {'Authorization': f'Bearer {token}'}
+            me = jwt.decode(token, options={'verify_signature': False})['uid']
+            channels = [(SimpleNamespace(lifecycle=SimpleNamespace(request_stop=AsyncMock())), record) for record in (
+                {'owner_id': me, 'status': 'started', 'created_at': 11.0},
+                {'owner_id': me, 'status': 'ended', 'created_at': 5.0},
+                {'owner_id': 'someone', 'status': 'started', 'created_at': 12.0},
+                None)]
+            with patch('app.stations.channel_records', AsyncMock(return_value=channels)):
+                self.assertEqual((await client.post('/api/auth/logout', headers=auth)).status_code, 204)
+            channels[0][0].lifecycle.request_stop.assert_awaited_once_with(me, 11.0)
+            for runtime, _ in channels[1:3]:
+                runtime.lifecycle.request_stop.assert_not_awaited()
+            self.assertEqual((await client.get('/api/auth/me', headers=auth)).status_code, 401)
+
+    async def test_guest_logout_keeps_the_account_when_the_broadcast_cannot_be_stopped(self):
+        app = make_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
+            token = (await client.post('/api/auth/guest', json={'name': '남는손님'})).json()['accessToken']
+            auth = {'Authorization': f'Bearer {token}'}
+            with patch('app.stations.channel_records', AsyncMock(side_effect=TimeoutError)):
+                self.assertEqual((await client.post('/api/auth/logout', headers=auth)).status_code, 503)
+            self.assertEqual((await client.get('/api/auth/me', headers=auth)).status_code, 200)
 
     async def test_member_and_admin_logout_keep_the_account(self):
         app = make_app()
