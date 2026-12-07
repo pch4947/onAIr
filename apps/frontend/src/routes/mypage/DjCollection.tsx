@@ -129,7 +129,7 @@ export function DjCollection() {
                     onClick={() => setStarting(dj)}
                     className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-white"
                   >
-                    이 DJ로 방송 시작
+                    방송 시작
                   </button>
                 </div>
               </div>
