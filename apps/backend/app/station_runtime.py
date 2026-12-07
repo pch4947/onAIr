@@ -25,6 +25,9 @@ class StationRuntime:
         self.engine_consumer = self.hls = self.lifecycle = None
         self.realtime = None  # 웹소켓 접속자가 생기면 realtime.StationHub (#312)
         self.skip_task = None  # 청취자 투표로 곡을 넘기는 중인 작업 (#405, skips.start_skip)
+        # 이 채널의 방송 오디오(/hls) 요청을 마지막으로 받은 시각. 프로세스 메모리 (worker 1개).
+        # 듣는 사람이 아무도 없는 방송을 끄는 데 쓴다 (station_lifecycle.UNHEARD_STOP_SEC)
+        self.last_listened = 0.0
 
     def notify(self):
         """상태를 바꾼 직후 부른다 — 웹소켓 감시 작업이 다음 주기(0.5초)를 기다리지 않고 바로 비교한다."""

@@ -23,8 +23,22 @@ from app.music import MusicService
 from app.streaming.hls import HlsPublisher
 from app.main import create_app
 from app.auth import get_current_user
-from app.station_runtime import default_runtime
+from app.station_runtime import default_runtime, ensure_runtimes
 from test_stations import BODY
+
+
+class ListenedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_audio_requests_record_that_someone_is_listening(self):
+        """재생 목록·조각 요청(아직 준비 중이라 503이어도)이 '듣고 있다'는 신호다. 다른 채널은 건드리지 않는다."""
+        app = create_app(Settings('127.0.0.1', 3000, hls_enabled=True, station_ids=('ch_a', 'ch_b')))
+        ensure_runtimes(app.state)
+        runtimes = app.state.runtimes
+        for runtime in runtimes.values():
+            runtime.hls = SimpleNamespace(ready=False, directory=Path(tempfile.gettempdir()))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
+            self.assertEqual((await client.get('/hls/ch_a/index.m3u8')).status_code, 503)
+        self.assertGreater(runtimes['ch_a'].last_listened, 0)
+        self.assertEqual(runtimes['ch_b'].last_listened, 0.0)
 
 
 @unittest.skipUnless(os.environ.get('ONAIR_INTEGRATION_TEST') == '1', 'Requires local Redis')
@@ -67,6 +81,35 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def absent(self):
         for _ in range(3):
             await self.lifecycle.tick()
+
+    async def test_broadcast_nobody_listens_to_is_stopped(self):
+        """방송 오디오 요청이 5분 없으면 끈다. 테스트 방송, 시작 직후, 재시작 직후, 들은 지 5분이 안 됐으면 두지 않는다."""
+        from app import station_lifecycle
+        limit = station_lifecycle.UNHEARD_STOP_SEC
+        self.state.settings = replace(self.settings, hls_enabled=True)
+        self.http.get.return_value = httpx.Response(200, json={'stations': [{'station_id': self.sid}]},
+            request=httpx.Request('GET', 'http://engine/v1/engine/status'))
+        now = self.lifecycle.watch_since + limit + 1
+        for change, stays in (({'test': True}, True), ({'created_at': now - limit + 5}, True),
+                              ({'status': 'draining'}, True), ({}, False)):
+            with self.subTest(change=change):
+                await self.redis.set(self.store.key, json.dumps(self.record | change))
+                self.state.last_listened = 0.0
+                self.assertEqual(self.lifecycle.unheard(self.record | change, now), not stays)
+        # 들은 지 5분이 안 됐으면 둔다
+        self.state.last_listened = now - limit + 5
+        self.assertFalse(self.lifecycle.unheard(self.record, now))
+        # 백엔드가 막 다시 떴으면(watch_since) 마지막 요청 시각을 모르므로 기다린다
+        self.state.last_listened = 0.0
+        self.assertFalse(self.lifecycle.unheard(self.record, self.lifecycle.watch_since + limit - 1))
+        # 끌 때는 사용자 정지와 같은 길(stopping → 엔진에 station.closed)로 간다
+        await self.redis.set(self.store.key, json.dumps(self.record))
+        self.lifecycle.watch_since -= limit + 1
+        await self.lifecycle.tick()
+        self.assertEqual(await self.status(), 'stopping')
+        self.publisher.stop.assert_awaited()
+        closed = [f for _, f in await self.redis.xrange(f'engine:{self.sid}:in') if f['type'] == 'station.closed']
+        self.assertEqual(len(closed), 1)
 
     async def test_cleanup_marks_test_broadcast_replays(self):
         # 어드민 테스트 방송(#306)이 끝나면 그 세션에 테스트 표시를 남겨 다시듣기에서 뺀다

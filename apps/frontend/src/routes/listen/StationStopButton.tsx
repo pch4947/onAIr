@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createStationClient, StationApiError } from '@/routes/station-create/client'
 import { getAccessToken } from '@/shared/authToken'
@@ -35,6 +35,18 @@ export function StationStopButton({ stationId, userId }: { stationId?: string; u
       ])
     },
   })
+  // 내 방송 화면을 닫거나 다른 주소로 가려 하면 브라우저가 한 번 묻는다 (문구는 브라우저가 정한다).
+  // 닫아도 방송은 이어지고, 아무도 듣지 않으면 5분 뒤 서버가 끈다 (station_lifecycle.UNHEARD_STOP_SEC)
+  const live = Boolean(userId && station.data && !['ended', 'stopping', 'cleaning'].includes(station.data.status))
+  useEffect(() => {
+    if (!live) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''  // 예전 브라우저는 이 값이 있어야 묻는다
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [live])
   if (!userId || !station.data || station.data.status === 'ended') return null
   const pending = ['stopping', 'cleaning'].includes(station.data.status)
   return <>

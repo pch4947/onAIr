@@ -73,6 +73,9 @@ return 1
 
 
 ENGINE_STATUS_TTL_SECONDS = 2
+# 방송 오디오(/hls) 요청이 이만큼 없으면 듣는 사람이 없다고 보고 방송을 끈다. 어드민 테스트 방송은 빼고,
+# 방송을 만든 직후와 백엔드가 다시 뜬 직후에도 이만큼은 기다린다
+UNHEARD_STOP_SEC = 5 * 60
 
 
 async def engine_station_ids(http) -> set[str]:
@@ -115,6 +118,14 @@ class StationLifecycle:
         self.lock = asyncio.Lock()
         self.absences = 0
         self.observed = None
+        self.watch_since = time.time()  # 재시작하면 마지막 요청 시각을 잃으므로 여기서부터 다시 센다
+
+    def unheard(self, record, now):
+        """진행 중인 방송인데 UNHEARD_STOP_SEC 동안 아무도 오디오를 받지 않았는가."""
+        if record['status'] != 'started' or record.get('test') or not self.state.settings.hls_enabled:
+            return False
+        heard = max(record['created_at'], self.watch_since, getattr(self.state, 'last_listened', 0.0))
+        return now - heard >= UNHEARD_STOP_SEC
 
     async def update(self, raw, record, status):
         record = dict(record, status=status, updated_at=time.time())
@@ -204,6 +215,13 @@ class StationLifecycle:
             if status == 'cleaning':
                 await self.cleanup(raw, record)
                 return
+            if self.unheard(record, time.time()):
+                updated = await self.update(raw, record, 'stopping')
+                if updated is None:
+                    return
+                log.info('Stopping %s: nobody has listened for %d s', self.sid, UNHEARD_STOP_SEC)
+                raw, record = updated, json.loads(updated)
+                status = 'stopping'
             if status == 'stopping' and self.state.hls.started:
                 await self.state.hls.stop()
             elif (status != 'stopping' and self.state.settings.hls_enabled
