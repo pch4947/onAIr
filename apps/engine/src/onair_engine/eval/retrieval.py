@@ -63,6 +63,11 @@ class Query:
     theme: str = ""  # paraphrase가 바꿔 쓴 큰 주제
 
 
+def query_half(q: Query) -> str:
+    """질의를 반으로 — 데이터셋을 고칠 때(새 주제 고르기)는 dev만 보고, 효과는 test로 잰다."""
+    return "dev" if int(hashlib.sha1(f"split:{q.id}".encode()).hexdigest(), 16) % 2 == 0 else "test"
+
+
 def query_id(text: str) -> str:
     return "q" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
 
@@ -547,7 +552,7 @@ async def score(args: argparse.Namespace) -> int:
     items = [i for i in load_items(args.bank) if i.format == args.format]
     personas = sorted(load_personas(args.bank))
     labels = load_labels(labels_path(args))
-    queries = [q for q in queries if q.id in labels]
+    queries = [q for q in queries if q.id in labels and args.half in ("all", query_half(q))]
     methods = await prepare_methods(args, items, [q.text for q in queries])
     all_scores = {q.id: method_scores(methods, q.text) for q in queries}
     slices = {p: [i.id for i in slice_items(items, p)] for p in personas}
@@ -614,6 +619,78 @@ async def score(args: argparse.Namespace) -> int:
 
 def fmt(x: float | None) -> str:
     return "-" if x is None else f"{x:.3f}"
+
+
+# ---------------------------------------------------------------- 데이터셋끼리 견주기
+
+def human_rates(args: argparse.Namespace) -> tuple[dict, dict]:
+    """v1 정답의 층(LLM 점수 × 판정 일치)마다 사람이 1점 이상·2점을 준 비율 — LLM 정답을 사람 기준으로 옮긴다."""
+    v1 = {(r["qid"], r["item"]): r for r in map(json.loads, labels_path(
+        argparse.Namespace(**{**vars(args), "rubric": "v1", "dir": args.strata_dir})).read_text(encoding="utf-8").splitlines())}
+    by: dict[tuple[int, bool], list[int]] = defaultdict(list)
+    for path in args.human:
+        for h in json.loads(Path(path).read_text(encoding="utf-8")):
+            if (h["qid"], h["item"]) in v1:
+                by[stratum(v1[(h["qid"], h["item"])])].append(h["grade"])
+    return ({s: sum(g >= 1 for g in v) / len(v) for s, v in by.items()},
+            {s: sum(g == 2 for g in v) / len(v) for s, v in by.items()})
+
+
+async def compare_banks(args: argparse.Namespace) -> int:
+    """같은 정답으로 운영 검색(기준값·보너스 그대로)을 데이터셋 여럿에 돌려 견준다 — 데이터셋을 늘린 효과.
+
+    정답은 모든 데이터셋의 후보를 합쳐 채점한 것이어야 한다 (뒤 데이터셋으로 pool·label --new-only).
+    """
+    queries = [q for q in load_queries(args.dir / "queries.yaml") if args.half in ("all", query_half(q))]
+    rows = {(r["qid"], r["item"]): r for r in map(json.loads, labels_path(args).read_text(encoding="utf-8").splitlines())}
+    load_env()
+    p1, p2 = human_rates(args) if args.human else ({}, {})
+    results = []
+    for spec in args.banks:
+        name, bank, cache = spec.split("=", 1)[0], *map(Path, spec.split("=", 1)[1].split(","))
+        items = [i for i in load_items(bank) if i.format == args.format]
+        personas = sorted(load_personas(bank))
+        dense = Dense(GeminiEmbedder(), cache)
+        await dense.prepare(items, [q.text for q in queries])
+        per_kind: dict[str, list[dict]] = defaultdict(list)
+        for q in queries:
+            scores = dense.scores(q.text)
+            for p in personas:
+                grade = lambda i: rows[(q.id, i)]["grade"] if (q.id, i) in rows else 0  # noqa: B023
+                usable = sum(grade(i.id) == 2 for i in slice_items(items, p))
+                got = [i for i, _ in rank_slice(scores, items, p, min_score=MIN_SCORE)]
+                strata = [stratum(rows[(q.id, i)]) if (q.id, i) in rows else (0, True) for i in got]
+                per_kind[q.kind].append({
+                    "usable": usable, "six": usable >= 6, "n": len(got), "got2": sum(grade(i) == 2 for i in got),
+                    "prec": sum(grade(i) >= 1 for i in got) / len(got) if got else None,
+                    "hprec": sum(p1.get(s, 0) for s in strata) / len(got) if got and p1 else None,
+                    "hgot2": sum(p2.get(s, 0) for s in strata) if p2 else None})
+        results.append((name, len(items), per_kind))
+    lines = [f"# 데이터셋끼리 견주기 ({args.format}, 질의 {len(queries)}개 — {args.half}, 운영 검색 기준값 {MIN_SCORE})", "",
+             " · ".join(f"{name} {n}건" for name, n, _ in results), "",
+             "- 범위 안 바로 쓸 자료: 방송 하나가 찾는 범위(공통 + 프리셋 하나)에서 2점인 이야깃거리 수의 중앙값",
+             "- 6건 이상: 갈래 6개를 데이터셋만으로 채울 수 있는 질의·프리셋의 비율",
+             "- 사람 추정: LLM 정답의 층마다 사람이 준 점수 비율로 옮긴 값 (human_rates)", ""]
+    head = ("| 질의 갈래 | 범위 안 바로 쓸 자료 | 6건 이상 | 돌려준 수 | 그중 바로 쓸 자료 | 정확도 "
+            "| 정확도 (사람 추정) | 바로 쓸 자료 (사람 추정) |")
+    lines += [head, "|---" * 8 + "|"]
+    for kind in [*KINDS, "전체"]:
+        cells = []
+        for key, f in (("usable", "{:.0f}"), ("six", "{:.0%}"), ("n", "{:.1f}"), ("got2", "{:.1f}"),
+                       ("prec", "{:.2f}"), ("hprec", "{:.2f}"), ("hgot2", "{:.1f}")):
+            vals = []
+            for _, _, per_kind in results:
+                flat = [m for k in KINDS for m in per_kind[k]] if kind == "전체" else per_kind[kind]
+                xs = [m[key] for m in flat if m[key] is not None]
+                v = (sorted(xs)[len(xs) // 2] if key == "usable" else sum(xs) / len(xs)) if xs else None
+                vals.append("-" if v is None else f.format(v))
+            cells.append(" → ".join(vals))
+        lines.append(f"| {kind} | " + " | ".join(cells) + " |")
+    text = "\n".join(lines) + "\n"
+    args.work.mkdir(parents=True, exist_ok=True)
+    (args.work / f"banks.{args.format}.{args.half}.md").write_text(text, encoding="utf-8", newline="\n")
+    print(text)
+    return 0
 
 
 # ---------------------------------------------------------------- 사람 채점 페이지
@@ -694,7 +771,13 @@ def cli() -> int:
     a.add_argument("human", nargs="+", help="사람 채점 파일들 (같은 쌍이면 뒤의 것)")
     a.add_argument("--half", choices=["all", "dev", "test"], default="all")
     a.add_argument("--strata-from", default="v1", help="층을 정하는 정답 (표본을 뽑은 기준) — 가중은 언제나 이 층으로")
-    sub.add_parser("score")
+    sc = sub.add_parser("score")
+    sc.add_argument("--half", choices=["all", "dev", "test"], default="all", help="질의 절반만 (query_half)")
+    cb = sub.add_parser("compare-banks", help="같은 정답으로 데이터셋 여럿을 견준다")
+    cb.add_argument("banks", nargs="+", metavar="이름=데이터셋폴더,벡터캐시")
+    cb.add_argument("--half", choices=["all", "dev", "test"], default="all")
+    cb.add_argument("--human", nargs="*", default=[], help="사람 채점 파일 — 주면 사람 기준 추정을 함께 낸다")
+    cb.add_argument("--strata-dir", type=Path, default=EVAL_DIR, help="사람 채점 표본을 뽑은 v1 정답이 있는 폴더")
     args = parser.parse_args()
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
@@ -710,6 +793,8 @@ def cli() -> int:
             return agree(args)
         case "score":
             return asyncio.run(score(args))
+        case "compare-banks":
+            return asyncio.run(compare_banks(args))
     return 2
 
 

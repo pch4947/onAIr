@@ -113,3 +113,13 @@ def test_weighted_kappa_weights_equal_repeating_rows():
     a, b = [0, 1, 2, 2, 0], [0, 2, 2, 1, 0]
     assert weighted_kappa(a, b, weights=[1, 3, 1, 1, 2]) == pytest.approx(
         weighted_kappa([0, 1, 1, 1, 2, 2, 0, 0], [0, 2, 2, 2, 2, 1, 0, 0]))
+
+
+def test_query_half_is_stable_and_splits_every_kind():
+    from onair_engine.eval.retrieval import query_half
+    queries = load_queries(Path(__file__).parents[1] / "config/talk_bank_eval/queries.yaml")
+    halves = {q.id: query_half(q) for q in queries}
+    assert halves == {q.id: query_half(q) for q in queries}  # 실행마다 같다
+    for kind in ("exact", "paraphrase", "partial", "absent"):
+        got = {halves[q.id] for q in queries if q.kind == kind}
+        assert got == {"dev", "test"}
