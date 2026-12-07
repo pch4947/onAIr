@@ -240,12 +240,56 @@ DJ는 호스트가 적은 "오늘의 주제" 한 줄로 방송을 한다. 방송
 JSON 하나만 답한다: {"grades": {"1": 0, "2": 2, ...}} — 자료 번호마다 점수 하나."""
 
 
-def label_prompt(query: str, batch: list[BankItem]) -> Prompt:
+# v2 (2026-12-07): 사람 채점(dev 절반)과 v1이 어긋난 곳 두 가지를 옮겼다 — 주제 안의 갈림·요령을 1점에 두던 것,
+# 주제를 품는 넓은 범주나 옆 주제를 1점으로 쳐 주던 것. 예시는 dev 쪽 쌍에서만 가져왔다 (ENGINE_TUNING_LOG T-029).
+LABEL_SYSTEM_V2 = """라디오 방송의 참고 자료를 채점한다.
+
+DJ는 호스트가 적은 "오늘의 주제" 한 줄로 방송을 한다. 방송 전에 이야깃거리 데이터셋에서 자료를 찾아,
+그 주제로 이야기할 갈래(한 꼭지씩 풀 이야기)를 짜는 데 참고한다. 자료 하나하나가 이 주제의 방송에
+쓸 만한지 0, 1, 2로 매긴다.
+
+먼저 자료의 중심을 잡는다 — 제목과 첫 줄이 가리키는 장면, 선택, 요령, 변화가 무엇에 관한 것인가.
+그다음 그 중심이 오늘 주제 안에서 일어나는 일인지 본다.
+
+2 — 중심이 주제 안에서 일어나는 일이다. 청취자가 듣고 "오늘 주제 얘기구나" 한다.
+    자료의 꼴은 따지지 않는다. "A파 대 B파" 같은 갈림이나 사람마다의 요령도 주제 안의 선택이면 2다.
+    예: 주제 "명절"에 "꽉 막힌 길을 뚫고 가는 귀성파 대 빈 도시에 남는 잔류파" → 2
+    예: 주제 "미루는 습관"에 "설거지를 바로 하는 사람 대 싱크대에 모아 두는 사람" → 2
+0 — 중심이 주제 밖에 있다. 다음은 모두 0이다.
+    - 주제를 품는 더 넓은 범주의 이야기 (주제가 그 범주의 한 예로만 스친다)
+      예: 주제 "골프 입문"에 "새로 시작한 취미의 장비를 메고 출근하는 사람" → 0
+    - 주제 옆의 다른 주제
+      예: 주제 "기후 변화와 환경"에 "이불 빨래를 마친 날 갑자기 뜬 황사 예보" → 0
+    - 주제의 낱말이나 분위기가 배경으로만 나오는 이야기
+1 — 중심의 일부만 주제 안이고 나머지는 주제 밖일 때만 쓴다. 망설여진다고 1을 주지 않는다 — 0과 2 중
+    더 가까운 쪽을 고른다.
+
+- 주제가 질문이나 인사처럼 적혀 있어도 그 말로 방송을 한다고 보고 매긴다.
+- 자료의 재미나 글솜씨는 보지 않는다. 주제에 맞는지만 본다.
+- 자료마다 따로 매긴다. 다른 자료와 견주어 순위를 매기지 않는다.
+
+JSON 하나만 답한다: {"grades": {"1": 0, "2": 2, ...}} — 자료 번호마다 점수 하나."""
+
+RUBRICS = {"v1": LABEL_SYSTEM, "v2": LABEL_SYSTEM_V2}
+
+
+def labels_path(args: argparse.Namespace) -> Path:
+    """채점 기준마다 따로 — v1은 예전 이름을 그대로 쓴다."""
+    suffix = "" if args.rubric == "v1" else f".{args.rubric}"
+    return args.dir / f"labels.{args.format}{suffix}.jsonl"
+
+
+def judge_tag(args: argparse.Namespace) -> str:
+    """판정 원본에서 채점 모델과 기준을 가른다 — v1은 예전 값(모델 이름만)을 그대로 쓴다."""
+    return args.model if args.rubric == "v1" else f"{args.model}+{args.rubric}"
+
+
+def label_prompt(query: str, batch: list[BankItem], system: str = LABEL_SYSTEM) -> Prompt:
     lines = [f"오늘의 주제: {query}", "", "자료:"]
     for n, item in enumerate(batch, 1):
         lines.append(f"[{n}] {item.title}")
         lines += [f"  - {p}" for p in item.points]
-    return Prompt(LABEL_SYSTEM, "\n".join(lines))
+    return Prompt(system, "\n".join(lines))
 
 
 _GRADES_RE = re.compile(r"\{.*\}", re.DOTALL)
@@ -268,16 +312,21 @@ async def label(args: argparse.Namespace) -> int:
     items = {i.id: i for i in load_items(args.bank)}
     pooled = [json.loads(line) for line in (args.dir / f"pool.{args.format}.jsonl").read_text(encoding="utf-8").splitlines()]
     pooled = [p for p in pooled if p["qid"] in queries][:args.limit or None]
+    if args.only:  # 사람이 채점한 쌍만 — 기준을 고친 뒤 사람과의 일치도를 싸게 먼저 본다
+        keep = {(h["qid"], h["item"]) for path in args.only for h in json.loads(Path(path).read_text(encoding="utf-8"))}
+        pooled = [{**p, "items": [i for i in p["items"] if (p["qid"], i) in keep]} for p in pooled]
+        pooled = [p for p in pooled if p["items"]]
     args.work.mkdir(parents=True, exist_ok=True)
     votes_path = args.work / f"votes.{args.format}.jsonl"
     done = set()
+    want = {p["qid"]: p["items"] for p in pooled}
     if votes_path.exists():
         for line in votes_path.read_text(encoding="utf-8").splitlines():
             v = json.loads(line)
-            if v.get("model") == args.model:
+            if v.get("model") == judge_tag(args) and set(v["grades"]) >= set(want.get(v["qid"], ())):
                 done.add((v["qid"], v["vote"]))
     jobs = [(p, vote) for p in pooled for vote in range(args.votes) if (p["qid"], vote) not in done]
-    print(f"채점할 것: 질의 {len(pooled)}개 × {args.votes}번 중 {len(jobs)}개 남음 ({args.model})", file=sys.stderr)
+    print(f"채점할 것: 질의 {len(pooled)}개 × {args.votes}번 중 {len(jobs)}개 남음 ({judge_tag(args)})", file=sys.stderr)
     llm = GeminiLlmClient(args.model, temperature=args.temperature, timeout=300.0, thinking_budget=None)
     sem = asyncio.Semaphore(args.parallel)
     lock = asyncio.Lock()
@@ -294,7 +343,8 @@ async def label(args: argparse.Namespace) -> int:
             for attempt in range(3):
                 try:
                     async with sem:
-                        text = await llm.complete(label_prompt(queries[p["qid"]].text, batch), max_tokens=8000)
+                        text = await llm.complete(label_prompt(queries[p["qid"]].text, batch, RUBRICS[args.rubric]),
+                                                 max_tokens=8000)
                     got = parse_grades(text, len(batch))
                     break
                 except (LlmError, ValueError, json.JSONDecodeError) as exc:
@@ -305,7 +355,7 @@ async def label(args: argparse.Namespace) -> int:
             grades.update({item.id: got[n] for n, item in enumerate(batch, 1)})
         async with lock:
             with votes_path.open("a", encoding="utf-8", newline="\n") as f:
-                f.write(json.dumps({"qid": p["qid"], "vote": vote, "model": args.model, "grades": grades}) + "\n")
+                f.write(json.dumps({"qid": p["qid"], "vote": vote, "model": judge_tag(args), "grades": grades}) + "\n")
 
     await asyncio.gather(*(one(p, vote) for p, vote in jobs))
     cost = (llm.usage["in"] * args.price_in + llm.usage["out"] * args.price_out) / 1_000_000
@@ -320,10 +370,10 @@ def write_labels(args: argparse.Namespace) -> None:
     votes: dict[tuple[str, str], list[int]] = defaultdict(list)
     for line in (args.work / f"votes.{args.format}.jsonl").read_text(encoding="utf-8").splitlines():
         v = json.loads(line)
-        if v.get("model") == args.model:
+        if v.get("model") == judge_tag(args):
             for item_id, g in v["grades"].items():
                 votes[(v["qid"], item_id)].append(g)
-    out = args.dir / f"labels.{args.format}.jsonl"
+    out = labels_path(args)
     rows = sorted(votes.items())
     with out.open("w", encoding="utf-8", newline="\n") as f:
         for (qid, item_id), gs in rows:
@@ -361,7 +411,7 @@ def sample(args: argparse.Namespace) -> int:
     """
     queries = {q.id: q for q in load_queries(args.dir / "queries.yaml")}
     items = {i.id: i for i in load_items(args.bank)}
-    rows = [json.loads(line) for line in (args.dir / f"labels.{args.format}.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(line) for line in labels_path(args).read_text(encoding="utf-8").splitlines()]
     seen = {(h["qid"], h["item"]) for path in args.exclude for h in json.loads(Path(path).read_text(encoding="utf-8"))}
     rng = random.Random(args.seed)
     rng.shuffle(rows)
@@ -385,7 +435,7 @@ def sample(args: argparse.Namespace) -> int:
     out = args.work / args.out
     args.work.mkdir(parents=True, exist_ok=True)
     out.write_text(LABEL_PAGE.replace("__PAIRS__", json.dumps(pairs, ensure_ascii=False))
-                   .replace("__SYSTEM__", json.dumps(LABEL_SYSTEM.split("JSON 하나만")[0].strip(), ensure_ascii=False)),
+                   .replace("__SYSTEM__", json.dumps(RUBRICS[args.rubric].split("JSON 하나만")[0].strip(), ensure_ascii=False)),
                    encoding="utf-8", newline="\n")
     print(f"{out}: {len(pairs)}쌍 (층 {len(cells)}개 × 최대 {per})")
     return 0
@@ -409,18 +459,29 @@ def weighted_kappa(a: list[int], b: list[int], n: int = 3, weights: list[float] 
     return 1 - o / e if e else 1.0
 
 
+def half(key: tuple[str, str]) -> str:
+    """사람 채점을 반으로 — 채점 기준을 고칠 때는 dev만 보고, 고친 기준은 test로 잰다."""
+    return "dev" if int(hashlib.sha1(f"{key[0]}:{key[1]}".encode()).hexdigest(), 16) % 2 == 0 else "test"
+
+
 def agree(args: argparse.Namespace) -> int:
     """사람 채점과 LLM 정답의 일치도 — 표본 그대로와, 층의 크기로 가중해 전체로 넓힌 값."""
-    rows = {(r["qid"], r["item"]): r for r in map(json.loads, (args.dir / f"labels.{args.format}.jsonl")
-                                                   .read_text(encoding="utf-8").splitlines())}
+    def read(path: Path) -> dict[tuple[str, str], dict]:
+        return {(r["qid"], r["item"]): r for r in map(json.loads, path.read_text(encoding="utf-8").splitlines())}
+
+    # 층은 표본을 뽑은 정답(v1)으로 정하고, 견주는 점수는 지금 기준(--rubric)의 정답에서 꺼낸다
+    rows = read(labels_path(argparse.Namespace(**{**vars(args), "rubric": args.strata_from})))
+    graded = read(labels_path(args))
     human: dict[tuple[str, str], int] = {}
     for path in args.human:
         for h in json.loads(Path(path).read_text(encoding="utf-8")):
-            if (h["qid"], h["item"]) in rows:
+            if (h["qid"], h["item"]) in rows and (h["qid"], h["item"]) in graded:
                 human[(h["qid"], h["item"])] = h["grade"]
+    if args.half != "all":  # 기준을 고칠 때 본 절반(dev)과 보지 않은 절반(test)
+        human = {k: g for k, g in human.items() if half(k) == args.half}
     population = Counter(stratum(r) for r in rows.values())
     sampled = Counter(stratum(rows[key]) for key in human)
-    pairs = [(g, rows[key]["grade"], population[stratum(rows[key])] / sampled[stratum(rows[key])])
+    pairs = [(g, graded[key]["grade"], population[stratum(rows[key])] / sampled[stratum(rows[key])])
              for key, g in human.items()]
     covered = sum(population[s] for s in sampled)
 
@@ -481,7 +542,7 @@ async def score(args: argparse.Namespace) -> int:
     queries = load_queries(args.dir / "queries.yaml")
     items = [i for i in load_items(args.bank) if i.format == args.format]
     personas = sorted(load_personas(args.bank))
-    labels = load_labels(args.dir / f"labels.{args.format}.jsonl")
+    labels = load_labels(labels_path(args))
     queries = [q for q in queries if q.id in labels]
     methods = await prepare_methods(args, items, [q.text for q in queries])
     all_scores = {q.id: method_scores(methods, q.text) for q in queries}
@@ -605,15 +666,17 @@ def cli() -> int:
     parser.add_argument("--format", default="talk", choices=["talk", "music"])
     parser.add_argument("--cache", type=Path, default=Path("var/talk_bank.sqlite"), help="768차원 벡터 캐시 (운영과 같은 것)")
     parser.add_argument("--dims", type=int, nargs="*", default=[768, 3072], help="견줄 임베딩 차원")
+    parser.add_argument("--rubric", default="v1", choices=["v1", "v2"], help="채점 기준 (정답 파일도 기준마다 따로)")
+    parser.add_argument("--model", default="gemini-4-carbon", help="채점 모델")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pool")
     p.add_argument("--depth", type=int, default=POOL_DEPTH)
     lab = sub.add_parser("label")
-    lab.add_argument("--model", default="gemini-4-carbon")
     lab.add_argument("--votes", type=int, default=3)
     lab.add_argument("--parallel", type=int, default=16)
     lab.add_argument("--temperature", type=float, default=0.7)
     lab.add_argument("--limit", type=int, default=0, help="앞 질의 몇 개만 (비용을 먼저 보려고)")
+    lab.add_argument("--only", nargs="*", default=[], help="이 human.json들에 있는 쌍만 채점한다")
     lab.add_argument("--price-in", type=float, default=2.0, help="입력 100만 토큰당 달러")
     lab.add_argument("--price-out", type=float, default=10.0)
     s = sub.add_parser("sample")
@@ -624,6 +687,8 @@ def cli() -> int:
     s.add_argument("--out", default="label.html")
     a = sub.add_parser("agree")
     a.add_argument("human", nargs="+", help="사람 채점 파일들 (같은 쌍이면 뒤의 것)")
+    a.add_argument("--half", choices=["all", "dev", "test"], default="all")
+    a.add_argument("--strata-from", default="v1", help="층을 정하는 정답 (표본을 뽑은 기준) — 가중은 언제나 이 층으로")
     sub.add_parser("score")
     args = parser.parse_args()
     if sys.platform == "win32":
