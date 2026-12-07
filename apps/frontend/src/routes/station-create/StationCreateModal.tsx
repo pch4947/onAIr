@@ -26,7 +26,7 @@ const isReady = (station: StationResult) => station.status === 'started' && stat
 
 interface StationCreateModalProps {
   onClose: () => void
-  // 마이페이지의 "이 DJ로 방송 시작" — 형식을 고른 뒤 DJ 고르기를 건너뛴다
+  // 마이페이지 내 DJ의 "방송 시작" — 형식을 고른 뒤 DJ 고르기를 건너뛴다
   initialDj?: SavedPersona
 }
 
