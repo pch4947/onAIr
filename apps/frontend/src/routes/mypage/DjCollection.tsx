@@ -1,6 +1,7 @@
 // 05_MyPage — 내 DJ (#437): 방송에 썼던 DJ를 보고, 수정하고, 지우고, 그 DJ로 다시 방송한다
 
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { deleteMyPersona, listMyPersonas, updateMyPersona } from '@/routes/station-create/api'
 import { StationApiError } from '@/routes/station-create/client'
@@ -16,26 +17,51 @@ function errorText(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback
 }
 
-function DjDetail({ persona }: { persona: Persona }) {
-  const rows: [string, string[]][] = [
-    ['말투 묘사', [persona.tone]],
-    ['선곡 취향', persona.musicTaste],
-    ['예시 멘트', persona.examples.map((example) => `“${example}”`)],
-    ['입버릇', persona.signaturePhrases],
-    ['금지 사항', persona.forbidden],
-  ]
+// 자세히 (#441) — 항목 이름과 내용을 나누고, 항목마다 생김새를 달리해 한눈에 읽히게 한다.
+// 데스크톱은 이름을 왼쪽 칸에, 모바일은 내용 위에 둔다. 선곡 취향 태그는 청취 화면 DJ 정보 창(DjInfoModal)과 같게
+const textClass = 'text-sm leading-relaxed text-text break-keep wrap-break-word'
+
+function DetailRow({ label, empty, children }: { label: string; empty: boolean; children: ReactNode }) {
   return (
-    <dl className="flex flex-col gap-2.5 border-t border-border pt-3">
-      {rows.map(([label, values]) => (
-        <div key={label} className="flex flex-col gap-1">
-          <dt className="text-[11px] font-medium text-label">{label}</dt>
-          {values.length === 0 ? (
-            <dd className="text-xs text-text-muted">없음</dd>
-          ) : (
-            values.map((value, index) => <dd key={index} className="text-xs text-text">{value}</dd>)
-          )}
-        </div>
-      ))}
+    <div className="flex flex-col gap-2 py-3.5 md:grid md:grid-cols-[88px_minmax(0,1fr)] md:gap-6">
+      <dt className="text-xs font-semibold text-label md:pt-0.5">{label}</dt>
+      <dd className="min-w-0">{empty ? <p className="text-sm text-text-muted">없음</p> : children}</dd>
+    </div>
+  )
+}
+
+function DjDetail({ persona }: { persona: Persona }) {
+  return (
+    <dl className="flex flex-col divide-y divide-border border-t border-border">
+      <DetailRow label="말투 묘사" empty={!persona.tone.trim()}>
+        <p className={textClass}>{persona.tone}</p>
+      </DetailRow>
+      <DetailRow label="선곡 취향" empty={persona.musicTaste.length === 0}>
+        <ul className="flex flex-wrap gap-1.5">
+          {persona.musicTaste.map((taste, index) => (
+            <li key={index} className="rounded-xl bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">{taste}</li>
+          ))}
+        </ul>
+      </DetailRow>
+      <DetailRow label="예시 멘트" empty={persona.examples.length === 0}>
+        <ul className="flex flex-col gap-2">
+          {persona.examples.map((example, index) => (
+            <li key={index} className={`rounded-lg bg-field-bg px-3.5 py-2.5 ${textClass}`}>“{example}”</li>
+          ))}
+        </ul>
+      </DetailRow>
+      <DetailRow label="입버릇" empty={persona.signaturePhrases.length === 0}>
+        <ul className="flex flex-wrap gap-1.5">
+          {persona.signaturePhrases.map((phrase, index) => (
+            <li key={index} className="rounded-xl bg-chip-bg px-2.5 py-1 text-[13px] font-medium text-chip-text break-keep">“{phrase}”</li>
+          ))}
+        </ul>
+      </DetailRow>
+      <DetailRow label="금지 사항" empty={persona.forbidden.length === 0}>
+        <ul className="flex list-disc flex-col gap-1 pl-4 marker:text-text-muted">
+          {persona.forbidden.map((rule, index) => <li key={index} className={textClass}>{rule}</li>)}
+        </ul>
+      </DetailRow>
     </dl>
   )
 }
