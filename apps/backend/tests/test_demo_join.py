@@ -14,11 +14,12 @@ from redis.asyncio import Redis
 
 from app.config import Settings, parse_admin_pins
 from app.main import create_app
+from app.personas import personas_key
 from app.users import ADMIN_DOMAIN, CREATE, DELETE_GUEST, GUEST_DOMAIN, GUEST_TTL_SECONDS, NameAlreadyExists, UserStore
 
 
 class FakeRedis:
-    """users.CREATE·DELETE_GUEST 스크립트와 hget만 흉내 낸다."""
+    """users.CREATE·DELETE_GUEST 스크립트와 hget·delete만 흉내 낸다."""
 
     def __init__(self):
         self.hashes: dict[str, dict[str, str]] = {}
@@ -48,10 +49,14 @@ class FakeRedis:
     async def hget(self, key, field):
         return self.hashes.get(key, {}).get(field)
 
+    async def delete(self, *keys):
+        return sum(self.hashes.pop(key, None) is not None for key in keys)
+
 
 def make_app(pins='0808:ADMIN1,0707:ADMIN2'):
     app = create_app(replace(Settings('127.0.0.1', 3000), admin_pins=parse_admin_pins(pins)))
-    app.state.users = UserStore(FakeRedis())
+    app.state.redis = FakeRedis()
+    app.state.users = UserStore(app.state.redis)
     return app
 
 
@@ -222,8 +227,11 @@ class LogoutTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
             token = (await client.post('/api/auth/guest', json={'name': '잠깐손님'})).json()['accessToken']
             auth = {'Authorization': f'Bearer {token}'}
+            me = jwt.decode(token, options={'verify_signature': False})['uid']
+            app.state.redis.hashes[personas_key(me)] = {'dj_x': '{}'}  # 내 DJ도 함께 지운다 (#437)
             with patch('app.stations.channel_records', AsyncMock(return_value=[])):
                 self.assertEqual((await client.post('/api/auth/logout', headers=auth)).status_code, 204)
+            self.assertNotIn(personas_key(me), app.state.redis.hashes)
             self.assertEqual((await client.get('/api/auth/me', headers=auth)).status_code, 401)
             self.assertEqual((await client.post('/api/auth/guest', json={'name': '잠깐손님'})).status_code, 201)
 

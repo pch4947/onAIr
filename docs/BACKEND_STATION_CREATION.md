@@ -6,7 +6,7 @@
 동시 방송은 하나이며, 종료 정리가 끝나면 같은 ID로 새 방송을 생성할 수 있다.
 신청곡과 프론트엔드 생성 폼은 별도로 연동되어 있다. 동적 다중 방송은 지원하지 않는다.
 persona 초안은 엔진에서 받고, 사용자가 선택·수정한 최종 persona는 방송 생성 시
-백엔드가 `persona_id`를 발급해 Redis에 저장한다. 기존 persona 재사용 API는 아직 없다.
+백엔드가 `persona_id`를 발급해 Redis에 저장한다. 방송에 쓴 DJ는 계정별 "내 DJ"로 기억해 다시 고를 수 있다(아래 [내 DJ](#내-dj-437)).
 
 ## API (모두 로그인 Bearer JWT 필요)
 
@@ -18,6 +18,9 @@ persona 초안은 엔진에서 받고, 사용자가 선택·수정한 최종 per
 | POST /api/stations | `Idempotency-Key` 필수, 202 `{station: ...}` |
 | GET /api/stations/{station_id} | 생성한 사용자만 조회, 없거나 다른 사용자 소유면 404 |
 | POST /api/stations/{station_id}/stop | 소유자만 종료·정리 요청, 본문 `{created_at: 조회한 생성 시각}`, 202 |
+| GET /api/me/personas | 내가 방송에 썼던 DJ 목록 `{personas: [...]}`, 마지막으로 쓴 순서 |
+| PATCH /api/me/personas/{id} | `{persona: Persona}`로 저장한 DJ 내용 수정, 없으면 404 |
+| DELETE /api/me/personas/{id} | 저장한 DJ 삭제, 204 / 없으면 404 |
 
 필드 제약은 `/docs`의 공용 스키마를 참고한다. 검증 오류는 FastAPI `detail` 안에 반환한다.
 엔진 호출은 전체 30초로 제한한다. 엔진의 필드 오류는 `errors` 배열로,
@@ -75,6 +78,20 @@ FastAPI 형식 오류는 `detail` 배열로 원래 형태를 유지한다.
 선택 필드가 있는 요청은 `station.created`에 추가 필드를 전달한다. 이 요청으로 방송을 시작하려면
 엔진 M3(PR #108)의 공용 스키마·엔진 변경이 먼저 배포되어야 한다. 현재 v1 엔진은 새 필드를
 거부할 수 있으므로 백엔드 API 준비만으로 전체 형식 선택 기능이 완료되는 것은 아니다.
+
+### 내 DJ (#437)
+
+방송을 만들면 쓴 DJ(persona)를 계정별로 기억한다. 저장소는 Redis 해시 `backend:user-personas:{user_id}`(DJ ID → 기록 JSON)다.
+
+- 기록: `{id: "dj_…", persona, created_at, last_used_at, use_count}`. `persona`에는 `persona_id`를 넣지 않는다(방송마다 새로 발급).
+- 저장한 DJ로 시작하려면 방송 생성 본문에 `preset_id`(그 DJ의 `id`)를 넣는다. 방송 전에 수정한 내용은 그 DJ에 반영되고
+  사용 시각·횟수만 바뀐다. `preset_id`는 재시도 지문에는 들어가지만 엔진에는 보내지 않는다.
+- `preset_id`가 없어도 내용이 똑같은 DJ가 있으면 새로 쌓지 않고 그 DJ를 쓴 것으로 센다. 같은 `Idempotency-Key`로 다시 보내면 한 번만 센다.
+- 계정당 20개 [임시값]. 넘으면 가장 오래 안 쓴 DJ부터 지운다.
+- 어드민 테스트 방송(`test: true`)은 기억하지 않는다. 기억하다 실패해도 방송 생성은 그대로 202다.
+- PATCH는 스키마만 검사한다. 엔진 검사(`POST /api/personas/check`)는 화면이 저장 전에 한다. 저장한 보이스가 더는 없으면
+  방송을 만들기 전 화면에서 다른 보이스를 고른다.
+- 게스트의 DJ는 게스트 계정 만료 시각에 함께 만료되고, 게스트 로그아웃·회원 탈퇴 때 지운다. 배포 전 방송은 채우지 않는다.
 
 ## 전달과 상태
 

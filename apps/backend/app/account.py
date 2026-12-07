@@ -16,6 +16,7 @@ from redis.exceptions import RedisError
 from .auth import JWT_ALGORITHM, PasswordGuard, get_current_user, public_user, reject_reserved_name
 from .board_stories import POSTS_KEY
 from .notifications import NotificationStore
+from .personas import personas_key
 from .station_runtime import ensure_runtimes
 from .stations import channel_records
 from .users import WITHDRAWN_NAME, NameAlreadyExists, UserChanged, hash_password_async, verify_password_async
@@ -179,7 +180,8 @@ async def delete_account(body: DeleteInput, request: Request, user: User):
             for post_id in liked:
                 await post_likes.unlike(post_id, user['id'])
             store = NotificationStore(redis)
-            await redis.delete(store.records_key(user['id']), store.index_key(user['id']), store.unread_key(user['id']))
+            await redis.delete(store.records_key(user['id']), store.index_key(user['id']), store.unread_key(user['id']),
+                               personas_key(user['id']))  # 내 DJ (#437)
             deleted = await request.app.state.users.delete(user)
     except (RedisError, TimeoutError):
         raise HTTPException(503, 'Redis unavailable') from None

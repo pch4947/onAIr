@@ -18,6 +18,7 @@ from app.board_stories import POSTS_KEY
 from app.config import Settings
 from app.main import create_app
 from app.notifications import NotificationStore
+from app.personas import personas_key
 from app.users import UserStore
 
 PASSWORD = 'password1234'
@@ -59,7 +60,8 @@ class AccountApiTests(unittest.IsolatedAsyncioTestCase):
         keys += [f'backend:board:post-likes:{p}' for p in self.posts]
         for user in (self.me, self.other):
             keys += [f'backend:board:user-liked-posts:{user["id"]}', f'backend:notifications:{user["id"]}',
-                     f'backend:notifications:{user["id"]}:index', f'backend:notifications:{user["id"]}:unread']
+                     f'backend:notifications:{user["id"]}:index', f'backend:notifications:{user["id"]}:unread',
+                     personas_key(user['id'])]
         await self.redis.delete(*keys)
         await self.redis.aclose()
 
@@ -202,6 +204,7 @@ class AccountApiTests(unittest.IsolatedAsyncioTestCase):
         mine_post, other_post = await self.seed_content()
         await self.client.post(f'/api/board/posts/{other_post}/like', headers=self.auth(self.me))
         await NotificationStore(self.redis).create(self.me['id'], 'comment', '알림', '내용')
+        await self.redis.hset(personas_key(self.me['id']), 'dj_x', '{}')  # 내 DJ (#437)
 
         self.assertEqual((await self.client.request('DELETE', '/api/account', json={'password': 'nope'},
                                                     headers=self.auth(self.me))).status_code, 403)
@@ -223,6 +226,7 @@ class AccountApiTests(unittest.IsolatedAsyncioTestCase):
                                     'r_other': self.other['name']})
         self.assertEqual(await self.redis.scard(f'backend:board:post-likes:{other_post}'), 0)
         self.assertEqual(await self.redis.exists(f'backend:notifications:{self.me["id"]}'), 0)
+        self.assertEqual(await self.redis.exists(personas_key(self.me['id'])), 0)
         self.assertIsNone(await self.redis.hget('backend:users', self.me['email']))
         self.assertEqual((await self.client.get('/api/auth/me', headers=self.auth(self.me))).status_code, 401)
         self.assertEqual((await self.client.post('/api/auth/login', json={

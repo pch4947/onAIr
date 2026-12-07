@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import time
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -15,9 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from redis.exceptions import RedisError
 
 from .auth import get_broadcast_host, get_current_user
+from .personas import PRESET_ID, shelf
 from .station_runtime import creation_lock, ensure_runtimes, station_runtime
 
 router = APIRouter(prefix='/api')
+log = logging.getLogger(__name__)
 User = Annotated[dict, Depends(get_current_user)]
 Host = Annotated[dict, Depends(get_broadcast_host)]
 
@@ -109,6 +112,9 @@ class StationInput(BaseModel):
                                        description='YouTube link played without introduction at broadcast start')
     # 어드민 테스트 화면의 방송 (#306). 홈 목록·내 방송·1인 1방송 제한에서 빠지고 엔진에는 보내지 않는다
     test: bool = Field(default=False, description='Admin test-page broadcast; hidden from listings')
+    # 내 DJ로 시작한 방송 (#437). 엔진에는 보내지 않고, 방송 전에 수정한 내용을 그 DJ에 반영하는 데만 쓴다
+    preset_id: str | None = Field(default=None, pattern=PRESET_ID,
+                                  description='Saved DJ this broadcast starts from (GET /api/me/personas)')
 
     @field_validator('first_song_url')
     @classmethod
@@ -131,7 +137,8 @@ class StationInput(BaseModel):
         return self.model_dump(include=names)
 
     def legacy_fields(self):
-        return self.model_dump(exclude={'format', 'corners', 'news_sections', 'intensity', 'first_song_url', 'test'})
+        return self.model_dump(exclude={'format', 'corners', 'news_sections', 'intensity', 'first_song_url', 'test',
+                                        'preset_id'})
 
 
 class DraftInput(BaseModel):
@@ -152,6 +159,8 @@ def station_fingerprint(body):
         fields['first_song_url'] = body.first_song_url
     if body.test:
         fields['test'] = True
+    if body.preset_id:
+        fields['preset_id'] = body.preset_id
     return hashlib.sha256(json.dumps(fields, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
 
 
@@ -285,6 +294,14 @@ async def create_station(body: StationInput, request: Request, user: Host,
         raise HTTPException(503, 'Redis unavailable; retry with the same Idempotency-Key') from None
     from .first_song import ensure_first_song_task  # first_song imports this module
     ensure_first_song_task(station, record)
+    # 내 DJ에 기억한다 (#437). 테스트 방송은 프리셋을 돌려 쓰므로 남기지 않는다.
+    # 방송은 이미 만들어졌으니 무슨 이유로 못 남기든 응답은 그대로 202다 — 같은 키로 다시 보내도 같은 결과라 막히면 안 된다
+    if not body.test:
+        try:
+            async with asyncio.timeout(3):
+                await shelf(request).remember(user, body.persona, body.preset_id, record['generation'])
+        except Exception:
+            log.exception('PERSONA_REMEMBER_FAILED station=%s', record.get('station_id'))
     return {'station': public_station(record, request)}
 
 

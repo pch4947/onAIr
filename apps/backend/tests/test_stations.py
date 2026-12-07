@@ -218,8 +218,9 @@ class StationApiTests(unittest.IsolatedAsyncioTestCase):
         app = create_app(Settings('127.0.0.1', 3000))
         default_runtime(app).hls = SimpleNamespace(ready=True)
         default_runtime(app).stations = SimpleNamespace(create=AsyncMock(return_value={
-            'station_id': 'st_local_dev', 'status': 'preparing', 'owner_id': 'u1',
+            'station_id': 'st_local_dev', 'status': 'preparing', 'owner_id': 'u1', 'generation': 'g1',
             'retry_key': 'private', 'fingerprint': 'private'}))
+        self.enterContext(patch('app.personas.PersonaShelf.remember', AsyncMock()))  # 내 DJ 기억은 test_personas
         app.state.redis = SimpleNamespace(mget=AsyncMock(return_value=[None]))  # every channel free
         app.state.engine_http = httpx.AsyncClient(transport=httpx.MockTransport(
             lambda req: httpx.Response(200, json={'voices': [{'id': 'dummy'}]})),
