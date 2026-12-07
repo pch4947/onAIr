@@ -20,6 +20,7 @@ from .station_runtime import ensure_runtimes
 from fastapi import Request, HTTPException
 from fastapi.responses import FileResponse, Response
 import re
+import time
 
 
 async def hls_file(station_id: str, filename: str, request: Request):
@@ -27,6 +28,9 @@ async def hls_file(station_id: str, filename: str, request: Request):
     station = ensure_runtimes(request.app.state).get(station_id)
     if not settings.hls_enabled or station is None:
         raise HTTPException(404, "Station not found")
+    # 플레이어는 소리를 이어 가려면 몇 초마다 재생 목록과 조각을 받아야 한다. 휴대폰 화면이 꺼져 있어도
+    # 소리가 나는 동안은 계속 오므로, 탭의 하트비트(presence)보다 이 요청이 '듣고 있다'는 확실한 신호다
+    station.last_listened = time.time()
     publisher = station.hls
     if filename == "index.m3u8":
         if not publisher.ready:
