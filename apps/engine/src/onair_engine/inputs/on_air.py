@@ -117,6 +117,22 @@ class OnAirTimeline:
                 self._shift_after(entry, entry.end - before)
                 return
 
+    def cut_track(self, track_ref: str, now: float) -> tuple[Anchor, float, str | None, str | None] | None:
+        """지금 나가는 그 곡을 now에 끝난 것으로 고친다 (청취자 투표로 넘김, #405).
+
+        → (앵커, 줄어든 초, 곡 이름, 곡 소개 세그먼트 — 첫 곡이면 None).
+
+        뒤 항목의 추정 시각을 그만큼 당긴다. 그 곡이 지금 나가고 있지 않으면(이미 끝났거나 모르는 곡) None.
+        """
+        for entry in self._entries:
+            if entry.track_ref != track_ref or entry.track_ms <= 0 or entry.end <= now:
+                continue
+            cut = entry.end - max(now, entry.song_start)
+            entry.track_ms = max(0, int((now - entry.song_start) * 1000))
+            self._shift_after(entry, -cut)
+            return entry.anchor, cut, entry.track, entry.segment_id
+        return None
+
     def track_end(self, anchor_id: str | None) -> float | None:
         """그 앵커가 곡이면 곡이 끝나는 시각. 곡이 아니거나 길이를 모르면 None."""
         for entry in reversed(self._entries):

@@ -7,6 +7,7 @@
 - 다음 곡(track.queued)을 미리 알려 주고, 신청곡이 오면 다음 곡으로 올린다
 - 테스트 화면의 버튼(코너 변경, 페르소나 전환, 형식 전환)을 누르면 아직 내보내지 않은 멘트를 버리고 엔진에 알린다
 - 투표(vote.open)를 받으면 기준 세그먼트의 재생 시작에 창을 열고, 닫힐 때 가짜 표를 세어 vote.result를 보낸다
+- 곡 넘기기(#405): track.skip을 보내고, 곡 뒤 멘트가 대기열에 오면(정해 둔 시간 안에 안 오면 그냥) 곡을 끊는다
 Redis·HLS·플레이어 지연은 흉내 내지 않는다.
 """
 from __future__ import annotations
@@ -25,6 +26,7 @@ from .spec import SimSpec, TrackSpec
 
 _BACKPRESSURE_POLL_SEC = 2.0
 _BACKPRESSURE_REPEAT_SEC = 10.0  # 백엔드와 같다 — 상태가 같아도 이 간격으로 다시 보낸다
+_SKIP_CLOSE_SEC = 30.0  # 곡이 끝나기 이만큼 전부터는 넘기기를 받지 않는다 (백엔드 skips.CLOSE_BEFORE_SEC)
 
 
 class SimTts:
@@ -157,6 +159,9 @@ class SimBackend:
         self._queued_pick: dict | None = None  # 다음 곡이 DJ 선곡이면 그 곡
         self._dj_refs: set[str] = set()
         self.dj_songs = 0  # 재생을 시작한 DJ 선곡 수
+        # 곡 넘기기 (#405) — 지금 나오는 곡과, 넘기기 기록(버튼부터 곡을 끊기까지, 끊은 뒤의 무음)
+        self._song: dict | None = None
+        self.song_skips: list[dict] = []
 
     @property
     def engine_done(self) -> bool:
@@ -431,7 +436,14 @@ class SimBackend:
             if not self.engine_done:
                 self.engine.on_track_started({"track_ref": sub.music_ref,
                                               "started_at": time.time() + self.sim.broadcast_delay_sec})
-            await self._advance(track_sec)
+            record = self.played[-1]
+            song = self._song = {"ref": sub.music_ref, "title": record.text, "start": time.time(),
+                                 "end": time.time() + track_sec, "cut": asyncio.Event()}
+            heard = await self._advance(track_sec, song["cut"])
+            if song["cut"].is_set():  # 청취자 투표로 넘겼다 — 나간 만큼만 곡으로 적는다
+                record.sec = heard
+                self._current_end = time.time()
+            self._song = None
 
     async def _close_vote(self, vote: dict) -> None:
         """창이 닫히면 표를 세어 vote.result를 보낸다. 표는 청취자마다 한쪽을 고른 것으로 흉내 낸다."""
@@ -450,16 +462,73 @@ class SimBackend:
         self.engine.on_vote_result({"vote_id": vote["vote_id"], "counts": vote["counts"],
                                     "total": self.sim.vote_people})
 
+    async def skip_song(self, control_id: str | None = None, tell_engine: bool = True) -> None:
+        """청취자 투표로 지금 나오는 곡을 넘긴다 — 실제 백엔드(apps/backend/app/skips.py)가 하는 일을 흉내 낸다.
+
+        track.skip을 보내고, 곡이 아닌 멘트가 대기열에 오면 곡을 끊는다. skip_wait_sec 안에 오지 않으면 그냥 끊는다.
+        tell_engine이 거짓이면 track.skip을 모르는 엔진처럼 알리지 않는다(비교용).
+        """
+        record = {"id": control_id, "at": None, "track": None, "told": tell_engine,
+                  "result": None, "waited_sec": None, "rest_sec": None, "cut_at": None, "silence_after_sec": None}
+        self.song_skips.append(record)
+        while True:  # 표를 받는 구간 — 곡이 시작하고 skip_after_sec 뒤부터 끝나기 30초 전까지
+            song = self._song
+            if (song is not None and not song["cut"].is_set() and song["end"] - time.time() > _SKIP_CLOSE_SEC
+                    and time.time() - song["start"] >= self.sim.skip_after_sec):
+                break
+            if self.finished.is_set():
+                record["result"] = "no_song"
+                return
+            await self._wait_any(self.finished, timeout=0.5)
+        record["at"] = round(self.now(), 1)
+        record["track"] = song["title"]
+        told = "" if tell_engine else " (엔진에 알리지 않음)"
+        self.played.append(Played(self.now(), "input", 0, text=f"조작 {control_id}: 곡 넘기기 투표 통과{told}"))
+        pressed = time.time()
+        if tell_engine and not self.engine_done:
+            self.engine.on_track_skip({"track_ref": song["ref"]})
+        deadline = pressed + self.sim.skip_wait_sec
+        result = "timeout"
+        while time.time() < deadline and self._song is song:
+            if self._queue:  # 곡 뒤에 나갈 멘트가 왔다 (곡 소개도 멘트로 시작한다)
+                result = "talk_ready"
+                break
+            self._arrived.clear()
+            await self._wait_any(self._arrived, self.finished, timeout=deadline - time.time())
+        if self._song is not song:  # 그새 곡이 끝났다
+            record["result"] = "ended"
+            return
+        record.update(result=result, waited_sec=round(time.time() - pressed, 1),
+                      rest_sec=round(song["end"] - time.time(), 1), cut_at=round(self.now(), 1))
+        self.played.append(Played(self.now(), "input", 0, text=f"곡 끊김 ({record['rest_sec']:.0f}초 남기고)"))
+        song["cut"].set()
+
+    def skip_report(self) -> list[dict]:
+        """넘기기 기록에 끊은 뒤의 무음을 붙인다 — 끊은 순간에 다음 멘트가 없었으면 그 무음이다."""
+        for record in self.song_skips:
+            if record["cut_at"] is not None:
+                record["silence_after_sec"] = round(sum(
+                    p.sec for p in self.played if p.kind == "silence" and abs(p.at - record["cut_at"]) < 1.0), 1)
+        return self.song_skips
+
     def _at(self) -> float:
         """기록할 송출 시각. 엔진이 끝난 뒤에는 기다리지 않으므로 앞 송출이 끝나는 시각을 쓴다."""
         return max(self.now(), self._cursor)
 
-    async def _advance(self, sec: float) -> None:
-        """sec만큼 재생한다. 엔진이 끝나면 남은 대기열은 기다리지 않고 기록만 한다 —
-        더 이상 엔진에 알릴 것이 없고, 마지막 곡을 실제로 3~4분 기다릴 이유가 없다."""
-        self._cursor = self._at() + sec
-        if not self.engine_done:
-            await self._wait_any(self.finished, timeout=sec)
+    async def _advance(self, sec: float, cut: asyncio.Event | None = None) -> float:
+        """sec만큼 재생하고 실제로 나간 초를 돌려준다. 엔진이 끝나면 남은 대기열은 기다리지 않고 기록만 한다 —
+        더 이상 엔진에 알릴 것이 없고, 마지막 곡을 실제로 3~4분 기다릴 이유가 없다. cut이 켜지면 거기서 멈춘다."""
+        start = self._at()
+        self._cursor = start + sec
+        if self.engine_done:
+            return sec
+        began = time.time()
+        await self._wait_any(self.finished, *((cut,) if cut is not None else ()), timeout=sec)
+        if cut is not None and cut.is_set():
+            heard = min(sec, time.time() - began)
+            self._cursor = start + heard
+            return heard
+        return sec
 
     async def report_backpressure(self, engine_finished: asyncio.Event) -> None:
         await self.started.wait()

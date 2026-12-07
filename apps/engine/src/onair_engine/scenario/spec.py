@@ -55,6 +55,10 @@ class SimSpec(_Spec):
     pick_latency_sec: float = Field(default=20.0, ge=0)  # 제안을 받고 곡을 찾아 대기열에 넣기까지 [임시] — 실측 전
     pick_song_sec: float = Field(default=200.0, gt=0)  # 찾은 곡의 길이
     pick_miss_rate: float = Field(default=0.0, ge=0, le=1)  # 후보를 못 찾을 확률 (track.suggest_failed not_found)
+    # 곡 넘기기 (계약 3.4절 track.skip, #405) — 곡 뒤 멘트를 기다리는 상한. 백엔드 ONAIR_SKIP_WAIT_SECONDS
+    skip_wait_sec: float = Field(default=25.0, ge=0)
+    # 넘기기를 누르는 때 — 곡이 시작하고 이만큼 지난 뒤. 백엔드는 시작 5초 뒤부터 끝나기 30초 전까지 받는다
+    skip_after_sec: float = Field(default=20.0, ge=5)
     # 가상 청취자의 글을 쓰는 LLM. DJ와 다른 모델을 써야 DJ와 같은 말버릇으로 쓰지 않는다. --llm dummy면 이것도 더미다
     listener_llm: Literal["gemini", "openai", "claude", "dummy"] = "gemini"
     listener_model: str | None = "gemini-3.8-flash"
@@ -106,16 +110,21 @@ class InputSpec(_Spec):
 
 
 class ControlSpec(_Spec):
-    """운영자 조작 — 테스트 화면의 버튼. 가짜 백엔드가 실제 백엔드처럼 엔진에 알린다 (계약 3.2절)."""
+    """운영자 조작 — 테스트 화면의 버튼. 가짜 백엔드가 실제 백엔드처럼 엔진에 알린다 (계약 3.2절).
+
+    song_skip은 청취자 투표로 곡을 넘기는 것이다(#405) — 그 시각 뒤에 처음 나가는 곡을 시작 skip_after_sec 뒤에 넘긴다.
+    """
 
     at: float  # 방송 시작(station.started) 기준 초
-    type: Literal["corner_skip", "persona_switch", "format_switch"] = "corner_skip"
+    type: Literal["corner_skip", "persona_switch", "format_switch", "song_skip"] = "corner_skip"
     corner: str | None = None  # corner_skip: 형식 파일의 코너 키 (topic_talk, text_corner, music_intro 등)
     persona: str | None = None  # persona_switch: persona 파일. 엔진 루트 기준 경로
     voice: str | None = None  # persona_switch: --tts gemini일 때의 보이스. 없으면 방송의 보이스
     format: Literal["talk", "music", "news"] | None = None  # format_switch
     corners: list[str] | None = None  # format_switch: talk의 본 코너. 없으면 형식 기본값
     news_sections: list[str] | None = None  # format_switch: news의 분야. 없으면 형식 기본값
+    # song_skip: 엔진에 track.skip을 알린다. 거짓이면 track.skip을 모르는 엔진처럼 기다렸다가 그냥 끊는다 (비교용)
+    tell_engine: bool = True
     id: str | None = None  # expect에서 가리킬 이름
 
     @field_validator("at", mode="before")
@@ -125,8 +134,8 @@ class ControlSpec(_Spec):
 
     @model_validator(mode="after")
     def _check(self) -> ControlSpec:
-        need = {"corner_skip": "corner", "persona_switch": "persona", "format_switch": "format"}[self.type]
-        if getattr(self, need) is None:
+        need = {"corner_skip": "corner", "persona_switch": "persona", "format_switch": "format"}.get(self.type)
+        if need is not None and getattr(self, need) is None:
             raise ValueError(f"{self.type}에는 {need}가 필요하다")
         return self
 
@@ -171,16 +180,18 @@ class ExpectSpec(_Spec):
 
     type: Literal["reflected", "not_reflected", "min_reflected", "aired_contains", "not_aired",
                   "max_silence_sec", "max_fallback", "corner_entered", "persona_switched", "format_switched",
-                  "min_vote_rounds", "min_dj_songs"]
+                  "min_vote_rounds", "min_dj_songs", "song_skipped"]
     input: str | None = None  # reflected, not_reflected: inputs 또는 board_stories의 id
     kind: Literal["chat", "message", "song_request", "board_story"] | None = None  # min_reflected
-    control: str | None = None  # corner_entered, persona_switched, format_switched: controls의 id
+    control: str | None = None  # corner_entered, persona_switched, format_switched, song_skipped: controls의 id
     # reflected: 도착부터 재생 시작까지, corner_entered: 버튼부터 새 코너 첫 멘트가 들리기까지,
     # persona_switched: 버튼부터 새 DJ의 첫 멘트가 들리기까지,
     # format_switched: 버튼부터 새 형식의 첫 멘트가 들리기까지 (모두 방송 지연 포함)
     within_sec: float | None = None
     text: str | None = None  # aired_contains, not_aired
-    value: float | None = None  # min_reflected, max_silence_sec, max_fallback, min_vote_rounds, min_dj_songs
+    # min_reflected, max_silence_sec, max_fallback, min_vote_rounds, min_dj_songs,
+    # song_skipped(곡을 끊은 뒤의 무음 상한, 초)
+    value: float | None = None
     note: str | None = None  # 사람이 읽을 설명
 
     @model_validator(mode="after")
@@ -190,7 +201,8 @@ class ExpectSpec(_Spec):
         need = {"reflected": "input", "not_reflected": "input", "min_reflected": "kind", "aired_contains": "text", "not_aired": "text",
                 "max_silence_sec": "value", "max_fallback": "value",
                 "corner_entered": "control", "persona_switched": "control",
-                "format_switched": "control", "min_vote_rounds": "value", "min_dj_songs": "value"}[self.type]
+                "format_switched": "control", "min_vote_rounds": "value", "min_dj_songs": "value",
+                "song_skipped": "control"}[self.type]
         if getattr(self, need) is None:
             raise ValueError(f"{self.type}에는 {need}가 필요하다")
         return self
