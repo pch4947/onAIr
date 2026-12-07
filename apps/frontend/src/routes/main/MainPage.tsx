@@ -82,9 +82,9 @@ function StationCard({ station, onEnter }: StationCardProps) {
 
 export function MainPage() {
   const navigate = useNavigate()
-  // 게스트는 방송을 만들 수 없다 (서버도 막는다)
+  // 데모 기간에는 게스트도 방송을 만든다 (서버 auth.GUESTS_CAN_BROADCAST). 다시 막으면 && !currentUser.isGuest
   const { data: currentUser } = useCurrentUser()
-  const canCreate = Boolean(currentUser && !currentUser.isGuest)
+  const canCreate = Boolean(currentUser)
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
   const [page, setPage] = useState(1)
   const stationsQuery = useQuery({
