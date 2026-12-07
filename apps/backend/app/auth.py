@@ -261,7 +261,8 @@ async def logout(request: Request, current_user: Annotated[dict, Depends(get_cur
     """
     if current_user.get("kind") != "guest":
         return
-    from .stations import channel_records  # stations가 auth를 가져다 쓰므로 여기서 가져온다
+    from .personas import personas_key  # personas·stations가 auth를 가져다 쓰므로 여기서 가져온다
+    from .stations import channel_records
 
     try:
         async with asyncio.timeout(5):
@@ -269,5 +270,6 @@ async def logout(request: Request, current_user: Annotated[dict, Depends(get_cur
                 if record and record["owner_id"] == current_user["id"] and record["status"] != "ended":
                     await runtime.lifecycle.request_stop(current_user["id"], record["created_at"])
             await request.app.state.users.delete_guest(current_user["email"])
+            await request.app.state.redis.delete(personas_key(current_user["id"]))  # 내 DJ (#437)
     except (RedisError, TimeoutError):
         raise HTTPException(503, "Redis unavailable") from None

@@ -14,6 +14,7 @@ from .test_controls import router as test_controls_router
 from .votes import router as votes_router
 from .realtime import router as realtime_router
 from .skips import router as skips_router
+from .personas import router as personas_router
 from .config import Settings, load_settings
 from .redis_connection import redis_health, redis_lifespan
 from .station_runtime import ensure_runtimes
@@ -79,7 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = settings or load_settings()
     application.state.broadcast = BroadcastState()
     application.add_middleware(CORSMiddleware, allow_origins=["*"],
-                               allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+                               allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],  # PATCH: 내 DJ 고치기 (#437)
                                allow_headers=["Content-Type", "Idempotency-Key", "Authorization"])
     # 운영에서는 Caddy가 /api, /hls, /ws, /health 앞부분만 이 앱으로 넘긴다.
     # 새 앞부분의 경로를 만들면 deploy/Caddyfile에도 추가한다 (deploy/README.md)
@@ -96,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(votes_router)
     application.include_router(realtime_router)
     application.include_router(skips_router)
+    application.include_router(personas_router)
     application.add_api_route("/hls/{station_id}/{filename}", hls_file, methods=["GET"])
     application.add_api_route("/hls/{station_id}/vod/{session_id}/{filename}", vod_file, methods=["GET"])
     application.add_api_route("/health", health, methods=["GET"])

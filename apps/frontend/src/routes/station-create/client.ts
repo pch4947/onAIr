@@ -1,10 +1,18 @@
 import type {
-  NewsSection, Persona, PersonaFieldError, PersonaForm, StationFormat, StationInfo, TalkCorner, Voice,
+  NewsSection, Persona, PersonaFieldError, PersonaForm, SavedPersona, StationFormat, StationInfo, TalkCorner, Voice,
 } from '../../shared/types'
 import type { TrackCandidate } from '../listen/trackClient'
 
 type WirePersona = Omit<Persona, 'musicTaste' | 'djName' | 'signaturePhrases'> & {
   music_taste: string[]; dj_name: string; signature_phrases: string[]
+}
+
+interface WireSavedPersona {
+  id: string
+  persona: WirePersona
+  created_at: number
+  last_used_at: number
+  use_count: number
 }
 
 export interface StationResult {
@@ -52,14 +60,20 @@ function fromWire(persona: WirePersona): Persona {
   return { ...rest, musicTaste: music_taste, djName: dj_name, signaturePhrases: signature_phrases }
 }
 
+function savedFromWire(item: WireSavedPersona): SavedPersona {
+  return { id: item.id, persona: fromWire(item.persona), createdAt: item.created_at,
+    lastUsedAt: item.last_used_at, useCount: item.use_count }
+}
+
 export function createStationClient(base: string, getToken: () => string | null) {
-  async function request<T>(path: string, body?: unknown, key?: string, signal?: AbortSignal): Promise<T> {
+  async function request<T>(path: string, body?: unknown, key?: string, signal?: AbortSignal,
+    method = body === undefined ? 'GET' : 'POST'): Promise<T> {
     const token = getToken()
     if (!token) throw new StationApiError(401)
     let response: Response
     try {
       response = await fetch(`${base}/api${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
           ...(key ? { 'Idempotency-Key': key } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -78,6 +92,7 @@ export function createStationClient(base: string, getToken: () => string | null)
         })) : [])
       throw new StationApiError(response.status, errors, payload?.detail)
     }
+    if (response.status === 204) return undefined as T
     if (payload === null) throw new StationApiError(502)
     return payload as T
   }
@@ -105,15 +120,28 @@ export function createStationClient(base: string, getToken: () => string | null)
     async searchFirstSong(query: string, signal?: AbortSignal): Promise<TrackCandidate[]> {
       return (await request<{ candidates: TrackCandidate[] }>('/tracks/search', { query }, undefined, signal)).candidates
     },
-    async createStation(input: StationInfo & { persona: Persona }, key: string): Promise<StationResult> {
+    // presetId: 내 DJ로 시작한 방송 (#437) — 방송 전에 수정한 내용이 그 DJ에 반영된다
+    async createStation(input: StationInfo & { persona: Persona; presetId?: string }, key: string): Promise<StationResult> {
       return (await request<{ station: StationResult }>('/stations', {
         persona: toWire(input.persona), broadcast_minutes: input.broadcastMinutes, topic: input.topic || null,
+        ...(input.presetId ? { preset_id: input.presetId } : {}),
         ...(input.firstSongUrl ? { first_song_url: input.firstSongUrl } : {}),
         format: input.format, intensity: input.intensity,
         ...(input.format === 'talk' && input.corners ? { corners: input.corners } : {}),
         ...(input.format === 'news' && input.newsSections ? { news_sections: input.newsSections } : {}),
         ...(input.test ? { test: true } : {}),
       }, key)).station
+    },
+    // 내 DJ (#437) — 마지막으로 방송한 순서
+    async listMyPersonas(): Promise<SavedPersona[]> {
+      return (await request<{ personas: WireSavedPersona[] }>('/me/personas')).personas.map(savedFromWire)
+    },
+    async updateMyPersona(id: string, persona: Persona): Promise<SavedPersona> {
+      return savedFromWire((await request<{ persona: WireSavedPersona }>(`/me/personas/${encodeURIComponent(id)}`,
+        { persona: toWire(persona) }, undefined, undefined, 'PATCH')).persona)
+    },
+    async deleteMyPersona(id: string): Promise<void> {
+      await request<void>(`/me/personas/${encodeURIComponent(id)}`, undefined, undefined, undefined, 'DELETE')
     },
     // 진행 중인 내 방송 (없으면 null) — 끝난 방송은 서버가 뺀다
     // test=true면 어드민의 테스트 방송 (#306). 기본은 실제 방송만

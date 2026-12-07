@@ -124,7 +124,8 @@ class BackendTests(unittest.TestCase):
                           "/api/stations/{station_id}/broadcast/queue",
                           "/api/stations/{station_id}/broadcast/segments/{segment_id}/state",
                           "/api/stations/{station_id}/votes/current", "/api/stations/{station_id}/votes/{vote_id}",
-                          "/api/stations/{station_id}/skip", "/api/stations/{station_id}/captions"})
+                          "/api/stations/{station_id}/skip", "/api/stations/{station_id}/captions",
+                          "/api/me/personas", "/api/me/personas/{preset_id}"})
 
     def test_urgent_request_and_unsafe_buffer(self):
         args = dict(buffer_seconds=40, estimated_generation_seconds=30,

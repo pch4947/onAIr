@@ -1,4 +1,5 @@
 import { BoardPostCollection } from '@/routes/mypage/BoardPostCollection'
+import { DjCollection } from '@/routes/mypage/DjCollection'
 import { NotificationCollection } from '@/routes/mypage/NotificationCollection'
 import { ReplayCollection } from '@/routes/mypage/ReplayCollection'
 import { getBookmarkedReplays, getLikedBoardPosts, getMyBoardPosts, getMyReplays } from '@/shared/api'
@@ -25,6 +26,8 @@ export function MyPageTabContent({ tab }: { tab: MyPageTab }) {
           removeOnUnlike
         />
       )
+    case 'myDjs':
+      return <DjCollection />
     case 'myBroadcastReplays':
       return (
         <ReplayCollection

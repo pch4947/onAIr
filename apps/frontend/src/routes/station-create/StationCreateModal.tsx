@@ -1,20 +1,22 @@
 // 00b_Main_방송 시작하기 — 선택지 폼 + LLM persona 초안 선택 흐름 (이슈 #66)
+// 내 DJ(#437): 형식 다음에 새 DJ / 전에 함께한 DJ를 고른다. 내 DJ로 하면 초안을 만들지 않고 방송 정보만 받아 바로 다듬는다
 
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { DjSelectStep } from '@/routes/station-create/DjSelectStep'
 import { DraftLoadingStep } from '@/routes/station-create/DraftLoadingStep'
 import { DraftSelectStep } from '@/routes/station-create/DraftSelectStep'
 import { FormatSelectStep } from '@/routes/station-create/FormatSelectStep'
 import { PersonaEditStep } from '@/routes/station-create/PersonaEditStep'
 import { PersonaFormStep } from '@/routes/station-create/PersonaFormStep'
-import { createStation, generatePersonaDrafts, getStation } from '@/routes/station-create/api'
+import { createStation, generatePersonaDrafts, getStation, listMyPersonas } from '@/routes/station-create/api'
 import { StationApiError } from '@/routes/station-create/client'
 import type { StationResult } from '@/routes/station-create/client'
 import { randomId } from '@/shared/randomId'
-import type { Persona, PersonaForm, StationFormat, StationInfo } from '@/shared/types'
+import type { Persona, PersonaForm, SavedPersona, StationFormat, StationInfo } from '@/shared/types'
 
-type Step = 'format' | 'form' | 'loading' | 'drafts' | 'edit' | 'submitting' | 'waiting'
+type Step = 'format' | 'dj' | 'form' | 'loading' | 'drafts' | 'edit' | 'submitting' | 'waiting'
 
 // 아직 기다릴 것이 있는 상태 — 준비 중이거나, 시작했지만 재생할 오디오가 없는 동안.
 // 끝나는 중·끝난 방송은 hls_ready가 false라서 "시작했지만 준비 중"과 섞이면 조회가 끝나지 않는다 (#366)
@@ -24,12 +26,18 @@ const isReady = (station: StationResult) => station.status === 'started' && stat
 
 interface StationCreateModalProps {
   onClose: () => void
+  // 마이페이지의 "이 DJ로 방송 시작" — 형식을 고른 뒤 DJ 고르기를 건너뛴다
+  initialDj?: SavedPersona
 }
 
-export function StationCreateModal({ onClose }: StationCreateModalProps) {
+export function StationCreateModal({ onClose, initialDj }: StationCreateModalProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [step, setStep] = useState<Step>('format')
+  const savedDjs = useQuery({ queryKey: ['my-personas'], queryFn: listMyPersonas })
+  // 못 불러오면 새 DJ 만들기로만 간다 — 내 DJ 목록 때문에 방송을 못 만들면 안 된다
+  const offerSavedDjs = !savedDjs.isError && (savedDjs.isPending || savedDjs.data.length > 0)
+  const [savedDj, setSavedDj] = useState<SavedPersona | null>(initialDj ?? null)
   const [selectedFormat, setSelectedFormat] = useState<StationFormat>('talk')
   const [form, setForm] = useState<PersonaForm | null>(null)
   const [stationInfo, setStationInfo] = useState<StationInfo | null>(null)
@@ -77,8 +85,15 @@ export function StationCreateModal({ onClose }: StationCreateModalProps) {
   }
 
   const handleFormSubmit = async (nextForm: PersonaForm, nextStation: StationInfo) => {
-    setForm(nextForm)
     setStationInfo(nextStation)
+    if (savedDj) {
+      // 저장한 캐릭터를 그대로 다듬는다. 목소리는 저장한 목소리를 못 쓸 때 폼에서 새로 고른 것일 수 있다
+      setSelected({ ...savedDj.persona, voice: nextForm.voice })
+      setSubmitError('')
+      setStep('edit')
+      return
+    }
+    setForm(nextForm)
     await loadDrafts(nextForm, 'form')
   }
 
@@ -99,7 +114,7 @@ export function StationCreateModal({ onClose }: StationCreateModalProps) {
     setExistingStationId(null)
     setStep('submitting')
     try {
-      const input = { ...stationInfo, persona }
+      const input = { ...stationInfo, persona, presetId: savedDj?.id }
       const body = JSON.stringify(input)
       if (!retry.current || retry.current.body !== body) retry.current = { body, key: randomId() }
       const created = await createStation(input, retry.current.key)
@@ -110,6 +125,7 @@ export function StationCreateModal({ onClose }: StationCreateModalProps) {
       // 메인의 방송 목록과 "내 방송으로 가기"를 바로 맞춘다
       void queryClient.invalidateQueries({ queryKey: ['stations'] })
       void queryClient.invalidateQueries({ queryKey: ['my-station'] })
+      void queryClient.invalidateQueries({ queryKey: ['my-personas'] })
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : '방 만들기에 실패했어요, 잠시 후 다시 시도해주세요')
       if (error instanceof StationApiError && error.status === 409 && error.stationId) setExistingStationId(error.stationId)
@@ -135,6 +151,21 @@ export function StationCreateModal({ onClose }: StationCreateModalProps) {
             initialFormat={selectedFormat}
             onSubmit={(format) => {
               setSelectedFormat(format)
+              setStep(savedDj || !offerSavedDjs ? 'form' : 'dj')
+            }}
+          />
+        )}
+        {step === 'dj' && (
+          <DjSelectStep
+            djs={savedDjs.data ?? []}
+            isLoading={savedDjs.isPending}
+            onBack={() => setStep('format')}
+            onNew={() => {
+              setSavedDj(null)
+              setStep('form')
+            }}
+            onSelect={(dj) => {
+              setSavedDj(dj)
               setStep('form')
             }}
           />
@@ -142,7 +173,9 @@ export function StationCreateModal({ onClose }: StationCreateModalProps) {
         <div hidden={step !== 'form'}>
           <PersonaFormStep
             format={selectedFormat}
-            onBack={() => setStep('format')}
+            savedDj={savedDj}
+            backLabel={offerSavedDjs ? '← DJ 다시 고르기' : '← 형식 다시 고르기'}
+            onBack={() => setStep(offerSavedDjs ? 'dj' : 'format')}
             onSubmit={handleFormSubmit}
             serverErrors={formErrors}
           />
@@ -179,9 +212,11 @@ export function StationCreateModal({ onClose }: StationCreateModalProps) {
               // 앞서 실패한 방송 만들기의 오류와 "내 방송으로 가기"를 초안 목록까지 끌고 가지 않는다
               setSubmitError('')
               setExistingStationId(null)
-              setStep('drafts')
+              setStep(savedDj ? 'form' : 'drafts')
             }}
             onConfirm={handleConfirm}
+            {...(savedDj ? { title: 'DJ를 확인해주세요', backLabel: '이전',
+              subtitle: '수정한 내용은 내 DJ에도 저장돼요. 방송 중에는 바뀌지 않아요' } : {})}
           />
         )}
         {step === 'edit' && existingStationId && (
