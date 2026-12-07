@@ -250,6 +250,11 @@ async def _inject(spec: ScenarioSpec, backend: SimBackend, engine: StationEngine
                                          text=f"조작 {item.id}: 페르소나 전환 → {persona['dj_name']}"))
             await backend.switch_persona(persona, item.id)
             continue
+        if isinstance(item, ControlSpec) and item.type == "song_skip":  # 청취자 투표로 곡을 넘긴다 (#405)
+            task = asyncio.create_task(backend.skip_song(item.id, item.tell_engine))  # 다음 곡에서 누르고 끊을 때까지
+            backend._vote_tasks.add(task)
+            task.add_done_callback(backend._vote_tasks.discard)
+            continue
         if isinstance(item, ControlSpec) and item.type == "format_switch":  # 테스트 화면의 스테이션 버튼
             options = {key: value for key, value in (("format", item.format), ("corners", item.corners),
                                                      ("news_sections", item.news_sections)) if value is not None}
@@ -453,6 +458,8 @@ async def run_one(spec: ScenarioSpec, index: int, run_dir: Path, args: argparse.
                              "heard_sec": None if change["play_sec"] is None
                              else round(change["play_sec"] + spec.sim.broadcast_delay_sec, 1)}
                             for change in backend.format_switches],
+        # 곡 넘기기 (#405) — 버튼부터 곡을 끊기까지(waited_sec), 끊은 곡의 남은 길이, 끊은 뒤의 무음
+        "song_skips": backend.skip_report(),
         # 투표 — 받은 vote.open마다 창을 연·닫은 시각과 표. rounds는 엔진이 결과를 받아 공개한 라운드 수다
         "votes": [{k: vote[k] for k in ("vote_id", "question", "options", "window_sec", "at", "opened_at",
                                         "closed_at", "counts", "discarded")} for vote in backend.votes],
@@ -545,6 +552,13 @@ def _check(spec: ScenarioSpec, backend: SimBackend, report: dict,
             passed = heard is not None and (e.within_sec is None or heard <= e.within_sec)
             detail = ("버튼 전에 방송이 끝남" if change is None else "엔진이 거절함" if not change["accepted"]
                       else "새 형식의 멘트가 나가지 않음" if heard is None else f"{heard:.0f}초 뒤 들림")
+        elif e.type == "song_skipped":
+            skip = next((s for s in report["sim"]["song_skips"] if s["id"] == e.control), None)
+            silence = skip["silence_after_sec"] if skip else None
+            passed = silence is not None and (e.value is None or silence <= e.value)
+            detail = ("버튼 전에 방송이 끝남" if skip is None else "곡이 나가고 있지 않았음" if skip["result"] == "no_song"
+                      else "끊기 전에 곡이 끝남" if silence is None
+                      else f"{skip['waited_sec']}초 뒤 끊음 · 끊은 뒤 무음 {silence}초")
         elif e.type == "min_vote_rounds":
             value = report["sim"]["vote_rounds"]
             passed, detail = value >= e.value, f"결과까지 공개한 투표 {value}번"
@@ -630,6 +644,16 @@ def _write_run(run_dir: Path, spec: ScenarioSpec, index: int, seed: int, args: a
             f"{s['ahead_sec']}초 | "
             + " | ".join("-" if s[k] is None else f"{s[k]}초" for k in ("submit_sec", "play_sec", "heard_sec"))
             + " |\n" for s in sim["persona_switches"])
+    if sim.get("song_skips"):
+        text += ("\n## 곡 넘기기\n\n가짜 백엔드는 곡 뒤에 나갈 멘트가 대기열에 오면 곡을 끊고, "
+                 "정해 둔 시간 안에 오지 않으면 그냥 끊는다.\n\n"
+                 "| 시각 | 곡 | 엔진에 알림 | 끊기까지 | 끊은 까닭 | 남은 길이 | 끊은 뒤 무음 |\n|---|---|---|---|---|---|---|\n")
+        text += "".join(
+            f"| {'-' if s['at'] is None else _clock(s['at'])} | {s['track'] or '-'} | {'예' if s['told'] else '아니오'} | "
+            + " | ".join("-" if s[k] is None else f"{s[k]}초" for k in ("waited_sec",))
+            + f" | {s['result']} | "
+            + " | ".join("-" if s[k] is None else f"{s[k]}초" for k in ("rest_sec", "silence_after_sec"))
+            + " |\n" for s in sim["song_skips"])
     if sim["votes"]:
         score = sim["vote_score"]
         text += (f"\n## 투표\n\n결과까지 공개한 라운드 {sim['vote_rounds']}번 · 점수 DJ {score['dj']} : "

@@ -116,6 +116,9 @@ _ASKED_BEFORE = 5  # 곡 소개에 알려 주는 "이미 던진 질문"의 수
 _ASK_PUBLISH_WAIT_SEC = 30.0
 # 엔진이 아는 곡 끝이 이만큼 더 남았는데 실제 분량이 바닥나면 곡이 일찍 끝난 것으로 적는다 (방송 지연 12초보다 넉넉히)
 _EARLY_END_SLACK_SEC = 30.0
+# 청취자 투표로 넘긴 곡 (#405) — 백엔드는 곡 뒤 멘트가 오면 곡을 끊고, 25초(ONAIR_SKIP_WAIT_SECONDS) 안에 안 오면 그냥
+# 끊는다. 끊은 뒤 멘트가 들리기 시작했다는 알림은 방송 지연만큼 늦게 온다. 그때까지 넉넉히 끊기를 기다린다
+_SKIP_SETTLE_SEC = 60.0
 _QUESTION_RE = re.compile(r"[^.!?…]*[?？]")
 # 차분한 말투의 DJ는 묻는 말도 마침표로 끝낸다("…느껴진 적 있으신가요.") — 물음표가 없으면 묻는 말끝으로 찾는다.
 # "~세요."는 넣지 않는다. "채팅으로 남겨 주세요."가 걸린다
@@ -323,6 +326,11 @@ class Scheduler:
         self._last_track: dict | None = None  # 마지막으로 소개한 곡 — 곡 뒤 첫 멘트가 받는다
         self._song_returns = 0  # 곡 뒤에 말을 이은 횟수 — 방금 나간 곡을 알려 주는 간격(back_announce_every)을 센다
         self._quiet_visits = 0  # 조용한 동안 한 번에 쓴 진입 수 — 몇 번에 한 번은 곡 이야기로 쉬어 간다
+        # 청취자 투표로 넘긴 곡 (#405) — 곡 뒤 첫 멘트가 넘겼다는 것을 안다. 다음 곡 소개를 만들면 지운다
+        self._skipped: tuple[str, str] | None = None  # (앵커, track_ref)
+        # 넘긴 곡이 백엔드에서 아직 끊기지 않았다 — (그 곡의 소개 세그먼트, 그 곡의 원래 끝, 넘긴 때).
+        # 그동안 오는 남은 분량 보고에는 그 곡의 나머지가 들어 있다
+        self._skip_pending: tuple[str | None, float, float] | None = None
 
     @property
     def segments(self) -> bool:
@@ -490,10 +498,32 @@ class Scheduler:
     def on_track_started(self, track_ref: str, started_at: float) -> None:
         self._air_delay_sec = max(0.0, started_at - time.time())
         self.timeline.sync_track(track_ref, started_at)
+        self._skip_pending = None  # 다음 곡이 시작됐다 — 넘긴 곡은 끝났다
+
+    def on_track_skip(self, track_ref: str) -> tuple[str | None, float] | None:
+        """청취자 투표로 지금 나오는 곡을 넘긴다 (계약 3.4절 track.skip, #405) → (곡 이름, 줄어든 초).
+
+        백엔드는 곡 뒤 멘트가 대기열에 오면 곡을 끊는다. 곡이 끝나기 30초 전까지 기다리지 않고 바로 만들도록 그 곡을
+        지금 끝난 것으로 고친다 — 남은 길이를 버린 세그먼트처럼 버퍼와 방송 시간 계산에서 뺀다. 곡 뒤 첫 멘트는 곡을
+        넘겼다는 것을 안다. 그 곡이 지금 나가고 있지 않으면(이미 끝났거나 재전달) None — 아무것도 하지 않는다.
+        """
+        now = time.time()
+        cut = self.timeline.cut_track(track_ref, now)
+        if cut is None:
+            return None
+        anchor, cut_sec, name, segment_id = cut
+        self._produced_ms -= int(cut_sec * 1000)
+        self._skipped = (anchor.id, track_ref)
+        self._skip_pending = (segment_id, now + cut_sec, now)
+        self._early_end_logged = anchor.id  # 일찍 끝난 것이 아니라 넘긴 것이다
+        return name, cut_sec
 
     def on_segment_started(self, segment_id: str, started_at: float) -> None:
         """재생 시작 확인 — 인용이 들어 있으면 반영 확정 (CORNER_DESIGN 9.3, 9.4절). 재전달은 무시한다."""
         self._unaired.pop(segment_id, None)
+        # 넘긴 곡 뒤의 것이 들리기 시작했다 — 곡이 끊겼다. 곡 마무리는 곡과 같은 앵커라 세그먼트로 가린다
+        if self._skip_pending is not None and segment_id != self._skip_pending[0]:
+            self._skip_pending = None
         self._air_delay_sec = max(0.0, started_at - time.time())
         self.sources.votes.started(segment_id, started_at)  # 투표를 여는 멘트면 창이 이때 열린다
         if not self.timeline.sync_started(segment_id, started_at):
@@ -545,7 +575,14 @@ class Scheduler:
         """
         now = time.time()
         measured_at = min(at, now) if at else now  # 시계가 같은 머신 전제. 미래 시각은 지금으로
-        self._backend_report = (max(0.0, d_total_ms / 1000), measured_at, self._produced_ms)
+        d_total = max(0.0, d_total_ms / 1000)
+        if self._skip_pending is not None:
+            _, song_end, skipped_at = self._skip_pending
+            if now - skipped_at > _SKIP_SETTLE_SEC:
+                self._skip_pending = None
+            else:  # 백엔드가 아직 끊지 않았다 — 넘긴 곡의 나머지는 엔진이 이미 뺐다 (on_track_skip)
+                d_total = max(0.0, d_total - max(0.0, song_end - measured_at))
+        self._backend_report = (d_total, measured_at, self._produced_ms)
         self._backpressure = severity in ("low", "critical")
 
     def _buffer_sec(self, now: float) -> tuple[float, str]:
@@ -970,6 +1007,10 @@ class Scheduler:
                 self.telemetry.log_vote_result(round_, self.sources.votes.score)
             material.items = [view(round_, self.sources.votes.score)]
             material.extra["round"] = round_
+        after = material.extra.get("after_song")
+        if after and self._skipped is not None and after.get("track_ref") == self._skipped[1]:
+            material.extra["skipped"] = True  # 청취자 투표로 넘긴 곡 뒤의 첫 멘트 (#405)
+            self._skipped = None
         point = planned.items[0] if step.items == "talk_point" else None
         if point is not None:
             material.items = []
@@ -977,6 +1018,7 @@ class Scheduler:
         if step.items == "track":
             self._song_before = self._song_hold
             self._song_hold = (anchor.id, time.time())
+            self._skipped = None  # 다음 곡이다 — 넘긴 곡을 알릴 자리는 지났다
         await self._expire_inputs(time.time())
         if point is not None and point["source"] == "block":  # 이미 쓴 덩어리의 다음 문단 — 합성만 한다
             material.extra["material"] = "block"

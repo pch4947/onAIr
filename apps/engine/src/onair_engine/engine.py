@@ -706,6 +706,13 @@ class StationEngine:
             return None
         return nickname.strip()[:50] if self._safety.check_l0(nickname) is None else None
 
+    def on_track_skip(self, payload: dict) -> None:
+        """청취자 투표로 지금 나오는 곡을 넘긴다 (계약 3.4절 track.skip, #405) — 곡 뒤 멘트를 바로 만든다."""
+        self.telemetry.log_station("track.skip", payload)
+        track_ref = payload.get("track_ref")
+        cut = self.scheduler.on_track_skip(track_ref) if isinstance(track_ref, str) else None
+        self.telemetry.log_track_skip(track_ref, cut)
+
     def on_track_started(self, payload: dict) -> None:
         """곡 재생 시작 — 송출 위치를 보정한다. 곡 길이는 소개 멘트를 낼 때 이미 버퍼에 더했다."""
         self.telemetry.log_station("track.started", payload)

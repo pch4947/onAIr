@@ -271,6 +271,8 @@ class EngineManager:
             engine.on_track_queued(payload)
         elif event_type == "track.started":
             engine.on_track_started(payload)
+        elif event_type == "track.skip":  # 청취자 투표로 곡을 넘긴다 (#405)
+            engine.on_track_skip(payload)
         elif event_type == "track.suggest_failed":
             engine.on_track_suggest_failed(payload)
         elif event_type == "state.transition":

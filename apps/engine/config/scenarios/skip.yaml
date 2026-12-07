@@ -1,0 +1,32 @@
+# 곡 넘기기 (계약 3.4절 track.skip, #405).
+# 청취자 투표로 지금 나오는 곡을 넘긴다. 가짜 백엔드는 실제 백엔드처럼 track.skip을 보내고, 곡 뒤에 나갈 멘트가 대기열에
+# 오면 곡을 끊는다. 25초 안에 오지 않으면 그냥 끊는다.
+# 엔진이 곡 뒤 멘트를 바로 만들어 끊은 자리가 비지 않는지(끊은 뒤 무음), 그 멘트가 곡을 넘겼다는 것을 아는지 본다.
+#
+# track.skip을 모르는 엔진과 견주려면 controls의 tell_engine을 false로 바꾼 사본을 돌린다 — 곡 뒤 멘트는 곡이 끝나기
+# 30초 전에야 만들기 시작하므로, 25초를 기다렸다가 끊은 뒤 그 멘트가 나올 때까지 무음이 난다.
+name: skip
+description: 청취자 투표로 곡을 넘겼을 때 끊은 자리가 비지 않고, 곡 뒤 멘트가 넘겼다는 것을 아는지 본다.
+station:
+  format: talk
+  corners: [topic_talk]
+  intensity: mid
+  topic: 퇴근길에 듣는 노래
+  broadcast_minutes: 16
+tracks:
+  - {title: 첫눈 오는 밤, artist: 가상의 가수, sec: 150}
+  - {title: 새벽 버스, artist: 모의 밴드, sec: 150}
+  - {title: 따뜻한 차 한 잔, artist: 시뮬레이션 트리오, sec: 150}
+  - {title: 골목길 가로등, artist: 가상의 가수, sec: 150}
+inputs:
+  - {at: "2:00", kind: chat, who: a, body: "버스에서 듣고 있어요. 오늘 퇴근이 좀 늦었네요", id: bus}
+controls:
+  # 그 시각 뒤에 처음 나가는 곡을 시작 20초 뒤에 넘긴다
+  - {at: "1:00", type: song_skip, id: skip1}
+  - {at: "6:00", type: song_skip, id: skip2}
+  - {at: "11:00", type: song_skip, id: skip3}
+expect:
+  - {type: song_skipped, control: skip1, value: 3, note: 끊은 뒤 무음이 3초 이하}
+  - {type: song_skipped, control: skip2, value: 3, note: 끊은 뒤 무음이 3초 이하}
+  - {type: song_skipped, control: skip3, value: 3, note: 끊은 뒤 무음이 3초 이하}
+  - {type: max_fallback, value: 0, note: 대체 멘트 없음}

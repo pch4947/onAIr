@@ -568,6 +568,16 @@ class Telemetry:
                        if track.get("found_title") else {}))
         self._db.commit()
 
+    def log_track_skip(self, track_ref: object, cut: tuple[str | None, float] | None) -> None:
+        """청취자 투표로 곡을 넘겼다 (track.skip, #405) — 패널에만 남긴다. 엔진이 모르는 곡이면 그대로 적는다."""
+        if cut is None:
+            self._event("track", f"곡 넘기기 · 지금 나가는 곡이 아님 ({str(track_ref)[:40]})", track_ref=track_ref)
+        else:
+            name, cut_sec = cut
+            self._event("track", f"곡 넘기기 · {name or track_ref} · {cut_sec:.0f}초 남기고",
+                        track_ref=track_ref, cut_sec=round(cut_sec, 1))
+        self._db.commit()
+
     def log_rss(self, counts: dict[str, int], failed: int) -> None:
         """기사 수집 결과 — 분야별 캐시 기사 수. 실패한 피드는 직전 결과를 유지한다."""
         parts = ", ".join(f"{section} {n}건" for section, n in counts.items()) or "기사 없음"

@@ -201,6 +201,12 @@ BACK_ANNOUNCE_RULE = ("{first} 방금 나간 곡이 무엇이었는지 알려 �
                       "DJ의 말투로 짧게 말한다. 곡을 다시 소개하거나 감상을 길게 풀지 않고, 그다음 문장부터 이야기로 "
                       "넘어간다. 곡을 알려 주는 문장은 위의 문장 수 제한에 넣지 않는다.")
 BACK_ANNOUNCE_THEN_RULE = "청취자의 채팅이나 반응을 받을 것이 있으면 곡을 알려 준 바로 다음에 받고, 그 뒤에 이야기로 넘어간다."
+# 청취자 투표로 곡을 도중에 넘겼다 (#405) — 곡 뒤 첫 멘트는 곡을 끝까지 들은 것처럼 말하면 어긋난다
+# 이어질 순서를 막지 않았을 때는 18번 중 4번 "다음 곡으로 갈게"라고 했다 — 곡 마무리 뒤에는 이야기가 온다
+SKIPPED_RULE = ("방금 곡은 청취자들이 투표로 넘겨서 끝까지 나가지 않았다. {first} 곡을 넘겼다는 것을 받는 말이다 — "
+                "DJ의 말투로 짧게 받고, 곡을 끝까지 들은 것처럼 말하거나 곡의 감상을 말하지 않는다. 곡이나 넘긴 "
+                "청취자를 탓하지 않는다. 넘긴 뒤에 이어질 순서는 말하지 않는다. 이 문장은 위의 문장 수 제한에 넣지 않는다.")
+SKIPPED_THEN_RULE = "청취자의 채팅이나 반응을 받을 것이 있으면 그 바로 다음에 받는다."
 ANGLE_CONTINUE_RULE = "아래 이번 갈래는 앞에서 하던 이야기다. 처음 꺼내듯 말하지 않고 하던 이야기를 이어 간다."
 ANGLE_HANDOFF_RULE = ("아래 다룬 갈래 가운데 마지막 것이 바로 앞에서 한 이야기다. "
                       "그 이야기에서 자연스럽게 넘어오며 이번 갈래를 꺼낸다.")
@@ -348,6 +354,11 @@ def _after_song(m: Material, first: str = "첫 문장은") -> tuple[str, str]:
     track = m.extra.get("after_song")
     if not track:
         return "", ""
+    if m.extra.get("skipped"):  # 청취자 투표로 넘긴 곡 — 곡을 알리는 대신 넘겼다는 것을 받는다 (#405)
+        rule = f" {AFTER_SONG_RULE} {SKIPPED_RULE.format(first=first)}"
+        if m.quotes or m.mood:
+            rule += f" {SKIPPED_THEN_RULE}"
+        return rule, "\n" + data_block(PREV_TRACK, track_line(track))
     if announces_song(m):
         rule = f" {AFTER_SONG_RULE} {BACK_ANNOUNCE_RULE.format(first=first)}"
         if m.quotes or m.mood:
@@ -541,6 +552,12 @@ def _song_back(m: Material) -> str:
     """곡 마무리 — 방금 나간 곡을 알리고, 그 곡 동안 온 채팅을 받고, 그 곡 얘기를 한다. 주제로 넘어가지 않는다."""
     track = m.extra.get("after_song") or m.track
     assert track is not None
+    if m.extra.get("skipped"):  # 청취자 투표로 넘긴 곡 — 곡 이야기 대신 넘겼다는 것과 그 곡 동안 온 채팅만 (#405)
+        text = (f"곡을 도중에 넘긴 자리에서 {SONG_BACK_MARKER}를 하는 멘트를 2문장 이내로 작성하라. "
+                f"{SKIPPED_RULE.format(first='첫 문장은')}")
+        if m.quotes or m.mood:
+            text += f" {SKIPPED_THEN_RULE}"
+        return f"{text} 곡 이야기는 하지 않는다.\n" + data_block(PREV_TRACK, track_line(track))
     text = f"곡이 끝난 자리에서 {SONG_BACK_MARKER}를 하는 멘트를 3문장 이내로 작성하라."
     if announces_song(m):  # 곡에 대한 질문으로 돌아오는 멘트는 답부터 받는다 — 곡 알림까지 붙으면 첫머리가 길다
         text += f" {SONG_BACK_ANNOUNCE_RULE}"
