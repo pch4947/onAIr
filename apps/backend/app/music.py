@@ -24,6 +24,7 @@ from .messaging.contracts import Segment, validate_audio
 from .song_fit import song_fits
 from .station_runtime import station_runtime
 from .stations import User
+from .streaming.hls import pre_encode
 from .streaming.tracks import MUSIC_SEGMENT_PREFIX, REGISTER, now_playing
 from .track_names import clean_names
 
@@ -452,10 +453,32 @@ class MusicService:
         self.prefix = f'backend:{settings.station_id}'
         # 채널끼리 같이 쓴다 — 다운로드·변환은 서버 전체에서 한 번에 하나
         self.lock = lock or asyncio.Lock()
+        self.encodes: set[asyncio.Task] = set()  # 뒤에서 도는 미리 만들기 (#427)
 
     def is_cached(self, segment_id):
         directory = self.settings.audio_dir / self.settings.station_id / 'youtube'
         return (directory / (segment_id + '.mp3')).is_file() and (directory / (segment_id + '.json')).is_file()
+
+    async def pre_encode(self, audio: Path) -> bool:
+        """곡을 HLS 조각으로 미리 만든다 (#427). 실패해도 송출기가 그 자리에서 인코딩하므로 방송은 이어진다."""
+        if not self.settings.hls_enabled:
+            return False
+        started = time.monotonic()
+        try:
+            done = await pre_encode(self.settings, audio)
+        except Exception:  # noqa: BLE001 — 미리 만들기는 덤이다
+            logger.warning('Pre-encoding %s failed; the publisher will encode it', audio.name, exc_info=True)
+            return False
+        logger.info('Pre-encoded %s in %.1fs', audio.name, time.monotonic() - started)
+        return done
+
+    def pre_encode_later(self, audio: Path) -> None:
+        """대기열에 넣은 곡을 뒤에서 미리 만든다 — 신청자는 기다리지 않는다. 곡이 나갈 때까지 보통 몇 분 남는다."""
+        if not self.settings.hls_enabled:
+            return
+        task = asyncio.create_task(self.pre_encode(audio))
+        self.encodes.add(task)
+        task.add_done_callback(self.encodes.discard)
 
     async def prepare(self, video_id, segment_id):
         directory = self.settings.audio_dir / self.settings.station_id / 'youtube'
@@ -639,6 +662,7 @@ class MusicService:
                     json.dumps(arrived, ensure_ascii=False) if arrived else '')
             if raw == 'unavailable':
                 raise HTTPException(409, 'Station is no longer started')
+            self.pre_encode_later(audio)
             return json.loads(raw)
 
 
