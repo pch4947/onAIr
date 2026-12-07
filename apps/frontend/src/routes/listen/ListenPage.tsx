@@ -424,18 +424,12 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
               </div>
             )}
 
-            {/* 방송 화면 가운데 — DJ가 말하는 동안은 자막(#435), 아니면 앨범 자리 */}
-            <div className={`pointer-events-none absolute inset-0 items-center justify-center px-6 pb-12 md:flex md:px-16 md:pb-0 ${chatHidden ? 'flex' : 'hidden'}`}>
-              {captionLine ? (
-                <p className={`max-w-3xl text-center text-lg font-semibold leading-relaxed text-balance break-keep wrap-break-word md:text-2xl ${
-                  captionStyle(settings.captionColor, settings.captionBackground, 'px-4 py-1.5 md:px-5 md:py-2')}`}>
-                  {captionLine.text}
-                </p>
-              ) : (
-                <div className="flex size-20 items-center justify-center rounded-xl bg-album md:size-30">
-                  <span className="text-2xl text-thumbnail-icon md:text-4xl">♪</span>
-                </div>
-              )}
+            {/* 방송 화면 가운데는 앨범 자리. 자막(#435)은 아래쪽 묶음에서 컨트롤 바로 위에 영상 자막처럼 띄운다 */}
+            {/* 모바일 방송 화면은 낮아서(h-72) 앨범을 위로 올려 두 줄 자막과 겹치지 않게 한다 */}
+            <div className={`pointer-events-none absolute inset-0 items-center justify-center pb-28 md:flex md:pb-0 ${chatHidden ? 'flex' : 'hidden'}`}>
+              <div className="flex size-20 items-center justify-center rounded-xl bg-album md:size-30">
+                <span className="text-2xl text-thumbnail-icon md:text-4xl">♪</span>
+              </div>
             </div>
             {/* 모바일에서 채팅을 켜 둔 때는 방송 화면 없이 컨트롤 띠만 있다 — 그 위에 두 줄 높이로 띄운다 */}
             {captionLine && !chatHidden && (
@@ -448,66 +442,77 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
             )}
 
             <audio ref={audioRef} />
-            {playbackError && <p role="alert" className="px-4 pt-2 text-sm text-red-300 md:absolute md:bottom-36 md:left-4 md:p-0">{playbackError}</p>}
 
-            <div className={`flex flex-col gap-1.5 bg-black/35 px-4 py-3.5 md:absolute md:inset-x-0 md:bottom-0 ${chatHidden ? 'absolute inset-x-0 bottom-0' : ''}`}>
-              <p className="hidden text-base font-semibold text-white md:block">
-                {ended ? '방송이 종료되었습니다' : ending ? '방송 종료 후 정리 중입니다'
-                  : lastSong ? '마지막 곡이 나가고 있어요' : isPlaying ? '라이브 방송 청취 중' : hlsUrl ? '' : '방송 준비 중…'}
-              </p>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={togglePlay}
-                  disabled={!hlsUrl}
-                  aria-label={isPlaying ? "방송 일시정지" : "방송 재생"}
-                  className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-[#e6e6e6] text-text"
-                >
-                  {isPlaying ? <PauseIcon className="size-3" /> : <PlayIcon className="size-3" />}
-                </button>
-                <div className="relative shrink-0">
-                  {isVolumeOpen && (
-                    <div className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2 rounded-md bg-black/80 px-2 py-3">
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        value={volume}
-                        onChange={(event) => setVolume(Number(event.target.value))}
-                        className="h-20 w-1 accent-primary"
-                        style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
-                        aria-label="볼륨 조절"
-                      />
-                    </div>
-                  )}
+            {/* 아래쪽 묶음 — 재생 오류, 자막, 컨트롤 띠. 큰 방송 화면(데스크톱, 모바일에서 채팅을 끈 때)에서는 화면 아래에 붙는다 */}
+            <div className={`flex flex-col md:absolute md:inset-x-0 md:bottom-0 ${chatHidden ? 'absolute inset-x-0 bottom-0' : ''}`}>
+              {playbackError && <p role="alert" className="px-4 pb-2 pt-2 text-sm text-red-300 md:pt-0">{playbackError}</p>}
+              {captionLine && (
+                <div className={`pointer-events-none justify-center px-4 pb-3 md:flex md:px-16 md:pb-5 ${chatHidden ? 'flex' : 'hidden'}`}>
+                  <p className={`max-w-3xl text-center text-base font-semibold leading-snug text-balance break-keep wrap-break-word md:text-2xl md:leading-relaxed ${
+                    captionStyle(settings.captionColor, settings.captionBackground, 'px-3 py-1 md:px-5 md:py-2')}`}>
+                    {captionLine.text}
+                  </p>
+                </div>
+              )}
+              <div className="flex flex-col gap-1.5 bg-black/35 px-4 py-3.5">
+                <p className="hidden text-base font-semibold text-white md:block">
+                  {ended ? '방송이 종료되었습니다' : ending ? '방송 종료 후 정리 중입니다'
+                    : lastSong ? '마지막 곡이 나가고 있어요' : isPlaying ? '라이브 방송 청취 중' : hlsUrl ? '' : '방송 준비 중…'}
+                </p>
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => setIsVolumeOpen((prev) => !prev)}
-                    aria-label="볼륨 조절 열기"
+                    onClick={togglePlay}
+                    disabled={!hlsUrl}
+                    aria-label={isPlaying ? "방송 일시정지" : "방송 재생"}
                     className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-[#e6e6e6] text-text"
                   >
-                    <VolumeIcon className="size-3" />
+                    {isPlaying ? <PauseIcon className="size-3" /> : <PlayIcon className="size-3" />}
                   </button>
+                  <div className="relative shrink-0">
+                    {isVolumeOpen && (
+                      <div className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2 rounded-md bg-black/80 px-2 py-3">
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={volume}
+                          onChange={(event) => setVolume(Number(event.target.value))}
+                          className="h-20 w-1 accent-primary"
+                          style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
+                          aria-label="볼륨 조절"
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsVolumeOpen((prev) => !prev)}
+                      aria-label="볼륨 조절 열기"
+                      className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-[#e6e6e6] text-text"
+                    >
+                      <VolumeIcon className="size-3" />
+                    </button>
+                  </div>
+                  <div className="h-[5px] flex-1 rounded-full bg-[#737380]">
+                    <div
+                      className="h-full rounded-full bg-primary"
+                      style={{ width: isPlaying ? '100%' : '0%' }}
+                    />
+                  </div>
+                  <span className="shrink-0 text-[11px] text-nav-inactive">
+                    {ended ? '종료' : ending ? '종료 중' : 'LIVE'}
+                  </span>
                 </div>
-                <div className="h-[5px] flex-1 rounded-full bg-[#737380]">
-                  <div
-                    className="h-full rounded-full bg-primary"
-                    style={{ width: isPlaying ? '100%' : '0%' }}
-                  />
-                </div>
-                <span className="shrink-0 text-[11px] text-nav-inactive">
-                  {ended ? '종료' : ending ? '종료 중' : 'LIVE'}
-                </span>
+                <p className="text-[11px] text-nav-inactive">
+                  {broadcastStateQuery.isLoading
+                    ? '방송 상태 불러오는 중...'
+                    : broadcastStateQuery.isError || !broadcastStateQuery.data
+                      ? '방송 상태를 불러오지 못했습니다'
+                      : `방송 상태: ${ended ? '종료됨' : ending ? '종료·정리 중' : lastSong ? '마지막 곡'
+                        : STREAM_STATUS_LABEL[broadcastStateQuery.data.stream.status]}`}
+                </p>
               </div>
-              <p className="text-[11px] text-nav-inactive">
-                {broadcastStateQuery.isLoading
-                  ? '방송 상태 불러오는 중...'
-                  : broadcastStateQuery.isError || !broadcastStateQuery.data
-                    ? '방송 상태를 불러오지 못했습니다'
-                    : `방송 상태: ${ended ? '종료됨' : ending ? '종료·정리 중' : lastSong ? '마지막 곡'
-                      : STREAM_STATUS_LABEL[broadcastStateQuery.data.stream.status]}`}
-              </p>
             </div>
           </div>
           {testPanel && <div className={collapsed ? 'hidden md:contents' : 'contents'}>{testPanel}</div>}
