@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Sidebar } from '@/app/Sidebar'
-import { AlertIcon, HistoryIcon, BoardIcon, FlaskIcon, SettingsIcon } from '@/app/icons'
+import { AlertIcon, HistoryIcon, BoardIcon, FlaskIcon, MicIcon, SettingsIcon } from '@/app/icons'
 import { HeartIcon } from '@/routes/board/LikeButton'
 import { MyPageTabContent } from '@/routes/mypage/MyPageTabContent'
 import { ReplaySaveIcon } from '@/routes/listen/icons'
@@ -17,6 +17,7 @@ const TAB_ICONS: Record<MyPageTab, ComponentType<{ className?: string }>> = {
   notifications: AlertIcon,
   myPosts: BoardIcon,
   likedPosts: HeartIcon,
+  myDjs: MicIcon,
   myBroadcastReplays: HistoryIcon,
   savedReplays: ReplaySaveIcon,
 }
@@ -103,14 +104,15 @@ export function MyPagePage() {
             </button>
           </header>
 
-          <nav className="mb-6 flex gap-7 text-sm">
+          {/* 탭이 많아 좁은 화면에서는 다음 줄로 넘긴다 — 글자 중간에서 끊지 않는다 */}
+          <nav className="mb-6 flex flex-wrap gap-x-7 gap-y-2 text-sm">
             {MYPAGE_TABS.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={
-                  activeTab === tab.id ? 'font-semibold text-primary' : 'font-medium text-text-muted'
+                  activeTab === tab.id ? 'whitespace-nowrap font-semibold text-primary' : 'whitespace-nowrap font-medium text-text-muted'
                 }
               >
                 {tab.label}

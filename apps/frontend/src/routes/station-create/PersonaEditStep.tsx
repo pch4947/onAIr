@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { checkPersonaDraft } from '@/routes/station-create/api'
+import { useQuery } from '@tanstack/react-query'
+import { checkPersonaDraft, getVoices } from '@/routes/station-create/api'
+import { VoiceSelect } from '@/routes/station-create/VoiceSelect'
 import type { Persona } from '@/shared/types'
 
 const fieldLabelClass = 'text-[13px] font-medium text-label'
@@ -69,9 +71,22 @@ interface PersonaEditStepProps {
   submitError: string
   onBack: () => void
   onConfirm: (persona: Persona) => void
+  // 마이페이지 "내 DJ" 수정(#437)도 이 화면을 쓴다 — 문구와 목소리 칸만 다르다
+  title?: string
+  subtitle?: string
+  backLabel?: string
+  submitLabel?: string
+  submittingLabel?: string
+  showVoice?: boolean
 }
 
-export function PersonaEditStep({ persona, isSubmitting, submitError, onBack, onConfirm }: PersonaEditStepProps) {
+export function PersonaEditStep({
+  persona, isSubmitting, submitError, onBack, onConfirm,
+  title = '캐릭터를 다듬어주세요', subtitle = '방송 중에는 바뀌지 않으니 지금 확인해주세요', backLabel = '다시 고르기',
+  submitLabel = '방 만들기', submittingLabel = '방 만드는 중...', showVoice = false,
+}: PersonaEditStepProps) {
+  const voices = useQuery({ queryKey: ['voices'], queryFn: getVoices, enabled: showVoice, staleTime: 60_000 })
+  const [voice, setVoice] = useState(persona.voice)
   const [djName, setDjName] = useState(persona.djName)
   const [concept, setConcept] = useState(persona.concept)
   const [tone, setTone] = useState(persona.tone)
@@ -94,11 +109,14 @@ export function PersonaEditStep({ persona, isSubmitting, submitError, onBack, on
     // 앞뒤 공백을 지우고 빈 칸은 뺀다 — 서버는 빈 값을 영어 오류(String should have at least 1 character)로 거절한다
     const clean = (items: string[]) => items.map((item) => item.trim()).filter(Boolean)
     const next: Persona = {
-      ...persona, djName: djName.trim(), concept: concept.trim(), tone: tone.trim(),
+      ...persona, voice, djName: djName.trim(), concept: concept.trim(), tone: tone.trim(),
       examples: clean(examples), signaturePhrases: clean(signaturePhrases), forbidden: clean(forbidden),
     }
     const blanks: Record<string, string> = {}
     if (!next.djName) blanks['persona.dj_name'] = 'DJ 이름을 입력해주세요'
+    if (showVoice && voices.data && !voices.data.some((item) => item.id === voice)) {
+      blanks['persona.voice'] = '목소리를 골라주세요'
+    }
     if (!next.concept) blanks['persona.concept'] = '컨셉을 입력해주세요'
     if (!next.tone) blanks['persona.tone'] = '말투 묘사를 입력해주세요'
     if (next.examples.length < 3) blanks['persona.examples'] = '예시 멘트를 3개 이상 채워주세요'
@@ -131,8 +149,8 @@ export function PersonaEditStep({ persona, isSubmitting, submitError, onBack, on
     <form onSubmit={handleSubmit}>
       <fieldset disabled={isChecking || isSubmitting} className="flex w-full flex-col gap-5">
       <div className="flex flex-col gap-1">
-        <h1 className="text-[22px] font-semibold text-text">캐릭터를 다듬어주세요</h1>
-        <p className="text-[13px] text-text-muted">방송 중에는 바뀌지 않으니 지금 확인해주세요</p>
+        <h1 className="text-[22px] font-semibold text-text">{title}</h1>
+        <p className="text-[13px] text-text-muted">{subtitle}</p>
       </div>
 
       <label className="flex flex-col gap-1.5">
@@ -146,6 +164,16 @@ export function PersonaEditStep({ persona, isSubmitting, submitError, onBack, on
         />
         <span className={errorTextClass}>{fieldErrors['persona.dj_name'] || ' '}</span>
       </label>
+
+      {showVoice && (
+        <label className="flex flex-col gap-1.5">
+          <span className={fieldLabelClass}>목소리</span>
+          <VoiceSelect voices={voices.data ?? []} value={voice} onChange={setVoice} />
+          <span className={errorTextClass}>
+            {fieldErrors['persona.voice'] || (voices.isError ? '목소리 목록을 불러오지 못했어요' : ' ')}
+          </span>
+        </label>
+      )}
 
       <label className="flex flex-col gap-1.5">
         <span className={fieldLabelClass}>컨셉</span>
@@ -208,14 +236,14 @@ export function PersonaEditStep({ persona, isSubmitting, submitError, onBack, on
           onClick={onBack}
           className="rounded-md border border-field-border px-4 py-2.5 text-[13px] font-medium text-text-muted"
         >
-          다시 고르기
+          {backLabel}
         </button>
         <button
           type="submit"
           disabled={isChecking || isSubmitting}
           className="rounded-md bg-primary px-5 py-2.5 text-[13px] font-semibold text-white disabled:opacity-60"
         >
-          {isChecking ? '확인 중...' : isSubmitting ? '방 만드는 중...' : '방 만들기'}
+          {isChecking ? '확인 중...' : isSubmitting ? submittingLabel : submitLabel}
         </button>
       </div>
       </fieldset>

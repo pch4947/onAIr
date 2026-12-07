@@ -175,6 +175,15 @@ export interface Persona {
   forbidden: string[]
 }
 
+// 내 DJ (#437) — 방송에 썼던 DJ. 시각은 epoch 초
+export interface SavedPersona {
+  id: string
+  persona: Persona
+  createdAt: number
+  lastUsedAt: number
+  useCount: number
+}
+
 export interface Voice {
   id: string
   name: string
