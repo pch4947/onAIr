@@ -516,7 +516,7 @@ export function ListenPage({ testPanel, navActive, stationId: stationIdProp }: L
           {/* 채팅 칸 — 투표·곡 넘기기가 열리면 칸 안 맨 위에 고정하고, 채팅은 그 아래에서 스크롤된다 */}
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md bg-field-bg">
             <VoteCard stationId={stationId} userId={currentUser?.id} />
-            <SkipCard stationId={stationId} userId={currentUser?.id} />
+            <SkipCard stationId={stationId} userId={currentUser?.id} viewerCount={viewerCount} />
 
             <ul
               ref={chatListRef}

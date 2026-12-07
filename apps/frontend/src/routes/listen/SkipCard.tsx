@@ -1,4 +1,4 @@
-// 청취자 투표로 지금 나오는 곡 넘기기 (#405) — 곡이 나가는 동안 "넘기기" 버튼과 누른 수/필요한 수.
+// 청취자 투표로 지금 나오는 곡 넘기기 (#405) — 곡이 나가는 동안 "넘기기" 버튼과 누른 수/지금 듣는 사람 수(#424).
 // 지금 듣는 사람 절반 이상(방장은 혼자)이 누르면 넘긴다. 곡 시작 5초 뒤부터 끝나기 30초 전까지만 누를 수 있다
 
 import { useEffect, useRef, useState } from 'react'
@@ -10,7 +10,14 @@ import { ApiError, getSkipStatus, voteSkip } from '@/shared/api'
 const SKIP_POLL_INTERVAL_MS = 3000
 const SKIPPED_NOTICE_MS = 6000
 
-export function SkipCard({ stationId, userId }: { stationId: string; userId?: string }) {
+interface SkipCardProps {
+  stationId: string
+  userId?: string
+  // 화면 위에 보이는 시청자 수 — 넘기기 기준(절반 이상)도 백엔드에서 같은 시청자 집계로 센다
+  viewerCount?: number | null
+}
+
+export function SkipCard({ stationId, userId, viewerCount }: SkipCardProps) {
   const cache = useQueryClient()
   const queryKey = ['skip', stationId, userId]
   const pollMs = useRealtimePollInterval(SKIP_POLL_INTERVAL_MS)
@@ -73,12 +80,20 @@ export function SkipCard({ stationId, userId }: { stationId: string; userId?: st
   const failed = forThisSong && skipMutation.isError
     && !(skipMutation.error instanceof ApiError && skipMutation.error.status === 409)
   const label = [song.title, song.artist].filter(Boolean).join(' · ')
+  const votes = status.votes ?? 0
+  const needed = status.needed ?? 1
+  // 누른 사람 / 지금 듣는 사람 (#424). 화면 위 시청자 수와 같은 값이다. 누르고 나간 사람의 표는 남아 시청자 수보다
+  // 많을 수 있다 — 그때는 누른 수에 맞춘다
+  const listeners = viewerCount == null ? null : Math.max(viewerCount, votes)
   return (
     <section aria-label="곡 넘기기" className="mx-3 mt-3 flex shrink-0 flex-col gap-2 rounded-md bg-primary-soft px-3 py-2.5 text-[11px]">
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold text-primary">지금 곡 넘기기</span>
-        <span className="tabular-nums text-text-muted" aria-label={`넘기기 ${status.votes ?? 0}표, ${status.needed ?? 1}표가 모이면 넘어가요`}>
-          {status.votes ?? 0}/{status.needed ?? 1}
+        <span
+          className="tabular-nums text-text-muted"
+          aria-label={`지금 듣는 ${listeners ?? '-'}명 가운데 ${votes}명이 넘기기를 눌렀어요. ${needed}명이 누르면 넘어가요`}
+        >
+          {votes}/{listeners ?? '-'}
         </span>
       </div>
       <div className="flex items-center justify-between gap-3">
@@ -99,6 +114,7 @@ export function SkipCard({ stationId, userId }: { stationId: string; userId?: st
           </button>
         )}
       </div>
+      {!skipping && <p className="text-text-muted">{needed}명이 누르면 넘어가요</p>}
       {failed && (isUnauthorizedError(skipMutation.error)
         ? <LoginExpiredNotice />
         : <p role="alert" className="text-danger">넘기기를 보내지 못했어요. 다시 눌러 주세요.</p>)}
