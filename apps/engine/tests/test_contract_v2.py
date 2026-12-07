@@ -6,6 +6,7 @@ from pathlib import Path
 import fakeredis
 
 from onair_engine.domain import (
+    MAX_TEXT_CHARS,
     RequestState,
     SegmentKind,
     SegmentSubmission,
@@ -90,6 +91,17 @@ def test_v2_payload_counts_a_bare_request_ref_as_a_quote():
     assert payload["input_refs"] == ["story_7"] and payload["reflection_levels"] == {"story_7": 2}
 
 
+def test_payload_carries_the_script_for_captions():
+    """대본은 v1·v2 모두 싣는다 (계약 10.5절 text, #435). 없으면 키를 빼서 예전 모양 그대로 보낸다."""
+    for version in (1, 2):
+        assert segment_payload(_segment(text="오늘 밤도 함께해요."), version)["text"] == "오늘 밤도 함께해요."
+        assert "text" not in segment_payload(_segment(), version), "글루처럼 대본이 없는 세그먼트"
+        assert "text" not in segment_payload(_segment(text="  "), version), "빈 대본은 백엔드가 멘트째 버린다"
+    assert segment_payload(_segment(text="가" * MAX_TEXT_CHARS))["text"] == "가" * MAX_TEXT_CHARS
+    assert "text" not in segment_payload(_segment(text="가" * (MAX_TEXT_CHARS + 1))), \
+        "상한을 넘으면 멘트를 잃지 않게 자막만 뺀다"
+
+
 def test_v2_request_states():
     assert wire_state(RequestState.QUEUED, 2) == "pooled"
     assert wire_state(RequestState.INBOXED, 2) == "inboxed"
@@ -157,6 +169,21 @@ def test_v2_broadcast_reports_pooled_selected_reflected(tmp_path):
     asyncio.run(started())
     telemetry.close()
     assert transport.states[-1] == (req.request_id, "reflected", {"segment_id": segment.id, "started_at": 1000.0})
+
+
+def test_broadcast_segments_carry_their_script(tmp_path):
+    """실제 방송 흐름에서 멘트마다 대본이 실린다 — 빠지면 청취 화면 자막이 뜨지 않는다 (#435)."""
+    engine, transport = _engine(tmp_path, 2, first_song=SONG)
+    _quote_a_chat(engine)
+    spoken = [s for s in transport.segments if s.kind in (SegmentKind.SPEECH, SegmentKind.FILLER)]
+    assert spoken, "멘트가 하나도 나가지 않았다"
+    for segment in spoken:
+        payload = segment_payload(segment, 2)
+        assert payload.get("text"), f"{segment.id} {segment.corner_type}에 대본이 없다"
+        assert "<" not in payload["text"], "쉼·발성 태그는 자막에 싣지 않는다"
+    for segment in transport.segments:
+        if segment.kind not in (SegmentKind.SPEECH, SegmentKind.FILLER):
+            assert "text" not in segment_payload(segment, 2), f"{segment.kind}에는 대본이 없다"
 
 
 def test_v2_reaction_told_as_mood_is_level_one(tmp_path):

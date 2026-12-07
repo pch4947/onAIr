@@ -453,6 +453,7 @@ class GenerationPipeline:
             request_ref=refs[0] if refs else None,
             music_ref=job.material.track_ref,
             input_refs=list(refs or []),
+            text=script.text,  # 청취 화면 자막 (#435) — 발성 태그가 든 voiced가 아니라 검사를 거친 대본
         )
 
     def _longest_part(self, text: str) -> str:

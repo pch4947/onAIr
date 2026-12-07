@@ -403,6 +403,20 @@ Remove-Item Env:ONAIR_INTEGRATION_TEST
 약 30초가 소요되며 임시 백엔드와 UUID 테스트 방송 데이터는 종료 시 정리합니다. 기존 방송 데이터와 Redis 컨테이너는 유지합니다.
 이 검증은 백엔드 송출 경로를 대상으로 하며 외부 LLM/TTS 호출, 브라우저 음질 청취, 장시간 무중단·장애 복구를 보장하지 않습니다.
 
+#### 자막 관통 검증 (`test_captions_e2e.py`)
+
+엔진의 실제 편성·대본·합성 경로(더미 LLM·TTS)로 멘트를 만들어 Redis로 보내고, 별도 포트의 백엔드가 송출한 뒤
+`GET /api/stations/{id}/captions`에 엔진이 쓴 대본이 그대로 나오는지 확인합니다. 세그먼트를 손으로 만들지 않으므로
+엔진이 대본(`text`)을 싣지 않거나 백엔드가 받지 못하면 실패합니다 — 백엔드만 대본을 받게 만들고 엔진은 싣지 않아
+운영에서 자막이 뜨지 않았던 일을 막으려고 둡니다. 엔진·백엔드 계약을 바꾸면 이 테스트를 함께 돌립니다. 약 5초 걸립니다.
+
+```powershell
+$env:ONAIR_INTEGRATION_TEST = "1"
+$env:ONAIR_FFMPEG = (Get-Command ffmpeg).Source
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_captions_e2e.py -v
+Remove-Item Env:ONAIR_INTEGRATION_TEST
+```
+
 ## Windows에서 실제 음성 테스트 (처음부터 실행)
 
 아래는 백엔드 3000, 프론트엔드 18080 포트를 사용하는 수동 청취 테스트입니다.
