@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Text = Annotated[str, Field(min_length=1, max_length=256)]
-# 멘트 대본 원문 — 청취 화면 자막 (#435). 엔진이 켤 때만 싣는 선택 필드다. 상한을 넘으면 멘트가 통째로
+# 멘트 대본 원문 — 청취 화면 자막 (#435). 엔진은 멘트마다 싣고 글루에는 싣지 않는다. 상한을 넘으면 멘트가 통째로
 # 버려지므로 이야기 덩어리(600자 안팎)보다 넉넉하게 둔다
 Script = Annotated[str, Field(min_length=1, max_length=5000)]
 CONTRACT_VERSIONS = ("1", "2")

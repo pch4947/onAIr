@@ -260,14 +260,23 @@ class SegmentSubmission:
     # 계약 v2 (10.5절) — 이 멘트가 반영한 입력들과 입력별 반영 단계(1~4). v1로 보낼 때는 싣지 않는다
     input_refs: list[str] = field(default_factory=list)
     reflection_levels: dict[str, int] = field(default_factory=dict)
+    # 멘트 대본 원문 — 청취 화면 자막 (계약 10.5절 text, #435). 쉼·발성 태그를 넣기 전 글. 글루에는 없다
+    text: str | None = None
 
 
 QUOTE_LEVEL = 2  # 기획서 4.2절 ② — 인용·낭독
+# 백엔드가 받는 대본 길이 상한 (계약 10.5절 text). 넘거나 빈 대본을 실으면 백엔드가 멘트를 통째로 버린다
+MAX_TEXT_CHARS = 5000
 
 
 def segment_payload(sub: SegmentSubmission, version: int = 1) -> dict:
-    """segment.submitted의 payload. v1은 request_ref 하나, v2는 input_refs와 reflection_levels (계약 10.5절)."""
+    """segment.submitted의 payload. v1은 request_ref 하나, v2는 input_refs와 reflection_levels (계약 10.5절).
+
+    대본(text)은 v1·v2 모두 싣는다. 대본이 없으면 키를 빼서 #435 이전과 같은 모양으로 보낸다."""
     payload = dataclasses.asdict(sub)
+    text = (payload.pop("text") or "").strip()
+    if text and len(text) <= MAX_TEXT_CHARS:
+        payload["text"] = text
     refs, levels = payload.pop("input_refs"), payload.pop("reflection_levels")
     if version < 2:
         return payload
