@@ -32,6 +32,103 @@ def segment_seconds(settings) -> float:
     return getattr(settings, 'hls_segment_seconds', Settings.hls_segment_seconds)
 
 
+# 곡은 받을 때 HLS 조각까지 미리 만들어 음원 옆에 둔다 (#427). 송출기는 곡 전체를 인코딩한 뒤에야 첫 조각을 내보내는데,
+# 4분 곡이 약 15초 걸린다(loudnorm은 한 코어만 쓴다). 방송을 시작하면 첫 곡이 들리기까지 23초 무음이 났다(운영 st_ch02).
+# 미리 만든 것이 없거나 설정·음원이 바뀌었으면 지금처럼 그 자리에서 인코딩한다
+PRE_ENCODED_SUFFIX = '.hls'
+_PRE_ENCODED_MANIFEST = 'cache.json'
+_ENCODE_TIMEOUT_SEC = 120
+_pre_encode_slots = asyncio.Semaphore(1)  # 방송 중 인코딩과 CPU를 나눈다 — 미리 만들기는 한 번에 하나
+
+
+def pre_encoded_dir(source: Path) -> Path:
+    return source.with_name(source.name + PRE_ENCODED_SUFFIX)
+
+
+def _pre_encoded_key(settings, source: Path) -> dict:
+    stat = source.stat()
+    return {'size': stat.st_size, 'mtime_ns': stat.st_mtime_ns,
+            'segment_seconds': segment_seconds(settings), 'target': target_duration(settings)}
+
+
+def pre_encoded(settings, source: Path) -> Path | None:
+    """미리 만든 조각이 있고 지금 음원·설정과 맞으면 그 폴더. 아니면 None."""
+    folder = pre_encoded_dir(source)
+    try:
+        saved = json.loads((folder / _PRE_ENCODED_MANIFEST).read_text(encoding='utf-8'))
+        current = _pre_encoded_key(settings, source)
+    except (OSError, ValueError):
+        return None
+    return folder if saved == current and (folder / 'local.m3u8').is_file() else None
+
+
+def encode_args(settings, source: Path | None, output: Path, *, bgm_duration=None) -> list[str]:
+    """음원 하나를 HLS 조각으로 바꾸는 ffmpeg 명령. 송출기와 미리 만들기가 같은 명령을 쓴다."""
+    args = [settings.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+    if source:
+        args += ["-i", str(source)]
+    else:
+        fill = getattr(settings, 'fill_chunk_seconds', 2)
+        args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{fill:g}"]
+    if bgm_duration is not None:
+        args += ['-stream_loop', '-1', '-i', str(settings.bgm_audio),
+            '-filter_complex',
+            '[0:a]adenorm=level=-90,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[voice];'
+            '[1:a]aresample=48000,volume=0.177828,afade=t=in:d=0.3,'
+            f'afade=t=out:st={max(0, bgm_duration - 0.3):.6f}:d=0.3[bed];'
+            '[voice][bed]amix=inputs=2:duration=first:normalize=0,'
+            'alimiter=limit=0.95:level=0[out]', '-map', '[out]', '-t', str(bgm_duration)]
+    else:
+        # loudnorm can emit NaN for short, completely silent TTS output.
+        args += ['-map', '0:a:0', '-af', 'adenorm=level=-90,loudnorm=I=-16:TP=-1.5:LRA=11']
+    return args + ["-vn",
+                   "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "128k",
+                   # 무음 채움은 한 조각으로 낸다 — 길이가 조각 길이와 같으면 AAC 프레임 경계 때문에 0.02초짜리 조각이 덧붙는다
+                   "-f", "hls", "-hls_time",
+                   f"{segment_seconds(settings) if source else target_duration(settings) + 1:g}",
+                   "-hls_list_size", "0",
+                   "-hls_segment_filename", str(output / "chunk_%05d.ts"), str(output / "local.m3u8")]
+
+
+async def run_encode(args: list[str]) -> None:
+    process = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+    try:
+        async with asyncio.timeout(_ENCODE_TIMEOUT_SEC):
+            await process.communicate()
+        if process.returncode:
+            raise ValueError("Audio decode/encode failed")
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.communicate()
+
+
+async def pre_encode(settings, source: Path) -> bool:
+    """곡을 HLS 조각으로 미리 바꿔 음원 옆 폴더에 둔다. 송출기가 쓸 수 있는 것이 생겼거나 이미 있으면 True.
+
+    다 만든 뒤에 폴더를 한 번에 옮긴다 — 송출기가 반쯤 만든 것을 읽지 않는다. 맞지 않는 폴더가 이미 있으면
+    건드리지 않는다(송출기가 읽고 있을 수 있다). 그때 송출기는 그 자리에서 인코딩한다.
+    """
+    if pre_encoded(settings, source):
+        return True
+    folder = pre_encoded_dir(source)
+    async with _pre_encode_slots:
+        if pre_encoded(settings, source):
+            return True
+        if folder.exists():
+            return False
+        staging = Path(tempfile.mkdtemp(prefix=folder.name + '.', dir=folder.parent))
+        try:
+            await run_encode(encode_args(settings, source, staging))
+            (staging / _PRE_ENCODED_MANIFEST).write_text(json.dumps(_pre_encoded_key(settings, source)),
+                                                         encoding='utf-8')
+            os.replace(staging, folder)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+    return pre_encoded(settings, source) is not None
+
+
 def target_duration(settings) -> int:
     """재생목록의 EXT-X-TARGETDURATION. 조각 길이를 반올림한 값이 이보다 크면 안 되고(RFC 8216 4.3.3.1),
     라이브 중에 바뀌면 안 되므로 설정에서 한 번에 정한다. 무음 채움 조각도 한 조각이라 함께 본다.
@@ -164,64 +261,40 @@ class HlsPublisher:
         self.started = False
 
     async def encode(self, source: Path | None, *, bgm_duration=None):
+        # 곡을 받을 때 미리 만든 조각이 있으면 다시 인코딩하지 않는다 (#427)
+        if source and bgm_duration is None and (ready := pre_encoded(self.settings, source)) is not None:
+            try:
+                return self.take_chunks(ready)
+            except (ValueError, OSError):
+                log.warning('Pre-encoded chunks for %s are unusable; encoding again', source.name, exc_info=True)
         # Only completed encodes are exposed; staging is outside the HTTP directory.
         with tempfile.TemporaryDirectory(prefix="onair-hls-") as staging:
             output = Path(staging)
-            args = [self.settings.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
-            if source:
-                args += ["-i", str(source)]
-            else:
-                fill = getattr(self.settings, 'fill_chunk_seconds', 2)
-                args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{fill:g}"]
-            if bgm_duration is not None:
-                args += ['-stream_loop', '-1', '-i', str(self.settings.bgm_audio),
-                    '-filter_complex',
-                    '[0:a]adenorm=level=-90,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[voice];'
-                    '[1:a]aresample=48000,volume=0.177828,afade=t=in:d=0.3,'
-                    f'afade=t=out:st={max(0, bgm_duration - 0.3):.6f}:d=0.3[bed];'
-                    '[voice][bed]amix=inputs=2:duration=first:normalize=0,'
-                    'alimiter=limit=0.95:level=0[out]', '-map', '[out]', '-t', str(bgm_duration)]
-            else:
-                # loudnorm can emit NaN for short, completely silent TTS output.
-                args += ['-map', '0:a:0', '-af', 'adenorm=level=-90,loudnorm=I=-16:TP=-1.5:LRA=11']
-            args += ["-vn",
-                     "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "128k",
-                     # 무음 채움은 한 조각으로 낸다 — 길이가 조각 길이와 같으면 AAC 프레임 경계 때문에 0.02초짜리 조각이 덧붙는다
-                     "-f", "hls", "-hls_time",
-                     f"{segment_seconds(self.settings) if source else target_duration(self.settings) + 1:g}",
-                     "-hls_list_size", "0",
-                     "-hls_segment_filename", str(output / "chunk_%05d.ts"), str(output / "local.m3u8")]
-            process = await asyncio.create_subprocess_exec(
-                *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-            try:
-                async with asyncio.timeout(120):
-                    await process.communicate()
-                if process.returncode:
-                    raise ValueError("Audio decode/encode failed")
-            finally:
-                if process.returncode is None:
-                    process.kill()
-                    await process.communicate()
-            chunks = []
-            duration = None
-            token = uuid.uuid4().hex
-            for line in (output / "local.m3u8").read_text().splitlines():
-                if line.startswith("#EXTINF:"):
-                    duration = float(line.split(":", 1)[1].rstrip(","))
-                elif line and not line.startswith("#"):
-                    # 반올림해 TARGETDURATION을 넘는 조각은 재생목록 규칙 위반이다 — 사파리가 재생을 거부할 수 있다
-                    if (duration is None or not math.isfinite(duration)
-                            or not 0 < duration < target_duration(self.settings) + 0.5):
-                        raise ValueError("Invalid encoded HLS chunk duration")
-                    name = f"{self.session}_{token}_{len(chunks)}.ts"
-                    temporary = self.directory / (name + ".tmp")
-                    shutil.copyfile(output / line, temporary)
-                    os.replace(temporary, self.directory / name)
-                    chunks.append((name, duration))
-                    duration = None
-            if not chunks:
-                raise ValueError("No audio frames")
-            return chunks
+            await run_encode(encode_args(self.settings, source, output, bgm_duration=bgm_duration))
+            return self.take_chunks(output)
+
+    def take_chunks(self, output: Path):
+        """인코딩한 조각을 이 송출 세션의 이름으로 공개 폴더에 복사한다. 원본 폴더는 그대로 둔다."""
+        chunks = []
+        duration = None
+        token = uuid.uuid4().hex
+        for line in (output / "local.m3u8").read_text().splitlines():
+            if line.startswith("#EXTINF:"):
+                duration = float(line.split(":", 1)[1].rstrip(","))
+            elif line and not line.startswith("#"):
+                # 반올림해 TARGETDURATION을 넘는 조각은 재생목록 규칙 위반이다 — 사파리가 재생을 거부할 수 있다
+                if (duration is None or not math.isfinite(duration)
+                        or not 0 < duration < target_duration(self.settings) + 0.5):
+                    raise ValueError("Invalid encoded HLS chunk duration")
+                name = f"{self.session}_{token}_{len(chunks)}.ts"
+                temporary = self.directory / (name + ".tmp")
+                shutil.copyfile(output / line, temporary)
+                os.replace(temporary, self.directory / name)
+                chunks.append((name, duration))
+                duration = None
+        if not chunks:
+            raise ValueError("No audio frames")
+        return chunks
 
     def publish(self, name, duration, boundary):
         self.fragment_times[name] = datetime.fromtimestamp(
