@@ -6,6 +6,7 @@ gemini(운영 TTS — Gemini TTS), cartesia(비교 측정용 — Sonic REST API)
 """
 from __future__ import annotations
 
+import array
 import asyncio
 import base64
 import hashlib
@@ -13,6 +14,7 @@ import json
 import logging
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -38,6 +40,49 @@ class TtsClient(Protocol):
     async def synthesize(self, text: str, out_path: Path) -> int:
         """out_path에 오디오 파일을 쓰고 duration_ms를 반환한다."""
         ...
+
+
+# 곡 소개 멘트 끝의 무음을 잘라낼 때 남기는 길이와 무음으로 보는 크기(-45 dBFS, 16비트 PCM 기준)
+INTRO_TAIL_MS = 80
+_SILENT_PEAK = 184
+
+
+def trim_trailing_silence(path: Path, keep_ms: int = INTRO_TAIL_MS) -> int | None:
+    """16비트 PCM WAV 끝의 무음을 keep_ms만 남기고 잘라 새 길이(ms)를 돌려준다. 자를 수 없으면 None.
+
+    곡 소개 멘트 뒤에는 바로 곡이 나간다 — 멘트 끝 쉬는 시간(pause_ms)과 TTS가 붙인 끝 무음이 그대로
+    멘트와 곡 사이의 텀이 된다. 파일은 새로 써서 바꾼다(캐시와 하드링크로 이어져 있을 수 있다).
+    """
+    try:
+        with wave.open(str(path), "rb") as src:
+            params = src.getparams()
+            frames = src.readframes(src.getnframes())
+    except (wave.Error, EOFError, OSError):
+        return None
+    if params.sampwidth != 2 or params.comptype != "NONE" or not params.nframes:
+        return None
+    samples = array.array("h")
+    samples.frombytes(frames)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    channels = params.nchannels
+    end = len(samples) // channels
+    while end > 0 and max(abs(v) for v in samples[(end - 1) * channels:end * channels]) <= _SILENT_PEAK:
+        end -= 1
+    if end == 0:
+        return None  # 전부 무음이면 그대로 둔다
+    keep = min(len(samples) // channels, end + params.framerate * keep_ms // 1000)
+    if keep >= len(samples) // channels:
+        return None
+    tmp = path.with_name(f"{path.stem}.trim{path.suffix}")
+    try:
+        with wave.open(str(tmp), "wb") as dst:
+            dst.setparams(params)
+            dst.writeframes(frames[:keep * channels * 2])
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return keep * 1000 // params.framerate
 
 
 def measure_duration_ms(path: Path) -> int | None:

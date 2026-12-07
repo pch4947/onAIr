@@ -35,7 +35,8 @@ def segment_seconds(settings) -> float:
 # 곡은 받을 때 HLS 조각까지 미리 만들어 음원 옆에 둔다 (#427). 송출기는 곡 전체를 인코딩한 뒤에야 첫 조각을 내보내는데,
 # 4분 곡이 약 15초 걸린다(loudnorm은 한 코어만 쓴다). 방송을 시작하면 첫 곡이 들리기까지 23초 무음이 났다(운영 st_ch02).
 # 미리 만든 것이 없거나 설정·음원이 바뀌었으면 지금처럼 그 자리에서 인코딩한다
-PRE_ENCODED_SUFFIX = '.hls'
+# 곡 앞 무음을 자르면서(SONG_START_TRIM) 이름을 바꿨다 — 앞 무음이 남은 예전 폴더(.hls)는 쓰지 않고 새로 만든다
+PRE_ENCODED_SUFFIX = '.hls2'
 _PRE_ENCODED_MANIFEST = 'cache.json'
 _ENCODE_TIMEOUT_SEC = 120
 _pre_encode_slots = asyncio.Semaphore(1)  # 방송 중 인코딩과 CPU를 나눈다 — 미리 만들기는 한 번에 하나
@@ -62,8 +63,13 @@ def pre_encoded(settings, source: Path) -> Path | None:
     return folder if saved == current and (folder / 'local.m3u8').is_file() else None
 
 
-def encode_args(settings, source: Path | None, output: Path, *, bgm_duration=None) -> list[str]:
-    """음원 하나를 HLS 조각으로 바꾸는 ffmpeg 명령. 송출기와 미리 만들기가 같은 명령을 쓴다."""
+# 곡 앞의 완전한 무음(-50 dB 아래)을 0.05초만 남기고 자른다. 유튜브 음원은 0.1~0.8초 무음으로 시작하는 것이 많아
+# 곡 소개 멘트가 끝나고 곡이 들리기까지 텀이 됐다(2026-12-07 운영 녹음). 페이드인처럼 소리가 있는 부분은 그대로다
+SONG_START_TRIM = 'silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05'
+
+
+def encode_args(settings, source: Path | None, output: Path, *, bgm_duration=None, song=False) -> list[str]:
+    """음원 하나를 HLS 조각으로 바꾸는 ffmpeg 명령. 송출기와 미리 만들기가 같은 명령을 쓴다. song이면 앞 무음을 자른다."""
     args = [settings.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
     if source:
         args += ["-i", str(source)]
@@ -80,7 +86,8 @@ def encode_args(settings, source: Path | None, output: Path, *, bgm_duration=Non
             'alimiter=limit=0.95:level=0[out]', '-map', '[out]', '-t', str(bgm_duration)]
     else:
         # loudnorm can emit NaN for short, completely silent TTS output.
-        args += ['-map', '0:a:0', '-af', 'adenorm=level=-90,loudnorm=I=-16:TP=-1.5:LRA=11']
+        trim = SONG_START_TRIM + ',' if song else ''
+        args += ['-map', '0:a:0', '-af', trim + 'adenorm=level=-90,loudnorm=I=-16:TP=-1.5:LRA=11']
     return args + ["-vn",
                    "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "128k",
                    # 무음 채움은 한 조각으로 낸다 — 길이가 조각 길이와 같으면 AAC 프레임 경계 때문에 0.02초짜리 조각이 덧붙는다
@@ -120,7 +127,7 @@ async def pre_encode(settings, source: Path) -> bool:
             return False
         staging = Path(tempfile.mkdtemp(prefix=folder.name + '.', dir=folder.parent))
         try:
-            await run_encode(encode_args(settings, source, staging))
+            await run_encode(encode_args(settings, source, staging, song=True))
             (staging / _PRE_ENCODED_MANIFEST).write_text(json.dumps(_pre_encoded_key(settings, source)),
                                                          encoding='utf-8')
             os.replace(staging, folder)
@@ -260,9 +267,9 @@ class HlsPublisher:
         self.ready = False
         self.started = False
 
-    async def encode(self, source: Path | None, *, bgm_duration=None):
+    async def encode(self, source: Path | None, *, bgm_duration=None, song=False):
         # 곡을 받을 때 미리 만든 조각이 있으면 다시 인코딩하지 않는다 (#427)
-        if source and bgm_duration is None and (ready := pre_encoded(self.settings, source)) is not None:
+        if song and source and (ready := pre_encoded(self.settings, source)) is not None:
             try:
                 return self.take_chunks(ready)
             except (ValueError, OSError):
@@ -270,7 +277,7 @@ class HlsPublisher:
         # Only completed encodes are exposed; staging is outside the HTTP directory.
         with tempfile.TemporaryDirectory(prefix="onair-hls-") as staging:
             output = Path(staging)
-            await run_encode(encode_args(self.settings, source, output, bgm_duration=bgm_duration))
+            await run_encode(encode_args(self.settings, source, output, bgm_duration=bgm_duration, song=song))
             return self.take_chunks(output)
 
     def take_chunks(self, output: Path):
@@ -584,7 +591,7 @@ class HlsPublisher:
                 if self.settings.bgm_audio and segment.kind in ('speech', 'ack', 'filler', 'glue'):
                     chunks = await self.encode(source, bgm_duration=segment.duration_ms / 1000)
                 else:
-                    chunks = await self.encode(source)
+                    chunks = await self.encode(source, song=segment.kind == 'music')
             except TimeoutError as exc:
                 raise ValueError('Audio encoding timed out') from exc
             self.journal.measure(segment.id, 'encode', (time.monotonic() - started) * 1000)

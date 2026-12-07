@@ -47,12 +47,12 @@ class PreEncodeTests(unittest.IsolatedAsyncioTestCase):
         self.temp.cleanup()
 
     async def test_publisher_uses_pre_encoded_chunks_without_running_ffmpeg(self):
-        fresh = await self.publisher.encode(self.song)  # 지금처럼 그 자리에서 인코딩한 것
+        fresh = await self.publisher.encode(self.song, song=True)  # 지금처럼 그 자리에서 인코딩한 것
         self.assertTrue(await pre_encode(self.config, self.song))
         self.assertTrue(await pre_encode(self.config, self.song), '이미 있으면 다시 만들지 않는다')
         with patch.object(hls.asyncio, 'create_subprocess_exec', AsyncMock(side_effect=AssertionError('ffmpeg'))):
-            cached = await self.publisher.encode(self.song)
-            again = await self.publisher.encode(self.song)  # 플레이리스트를 다시 돌 때 — 같은 조각을 또 쓴다
+            cached = await self.publisher.encode(self.song, song=True)
+            again = await self.publisher.encode(self.song, song=True)  # 플레이리스트를 다시 돌 때 — 같은 조각을 또 쓴다
         self.assertEqual([d for _, d in cached], [d for _, d in fresh])
         self.assertNotEqual({n for n, _ in cached}, {n for n, _ in again}, '송출할 때마다 새 이름으로 복사한다')
         for name, _ in cached + again:
@@ -76,8 +76,24 @@ class PreEncodeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await pre_encode(self.config, self.song))
         for chunk in pre_encoded_dir(self.song).glob('*.ts'):
             chunk.unlink()
-        chunks = await self.publisher.encode(self.song)
+        chunks = await self.publisher.encode(self.song, song=True)
         self.assertEqual(len(chunks), 5)  # 2+2+2+2+1.3 — 그 자리에서 다시 인코딩했다
+
+    async def test_songs_lose_their_leading_silence_and_speech_does_not(self):
+        """곡 앞 무음은 자른다 (2026-12-07: 곡 소개 뒤 텀). 미리 만들어도, 그 자리에서 만들어도 같다."""
+        quiet = self.root / 'quiet.mp3'
+        process = await asyncio.create_subprocess_exec(
+            self.config.ffmpeg, '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo:d=0.7',
+            '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=3',
+            '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1', str(quiet))
+        self.assertEqual(await process.wait(), 0)
+        total = lambda chunks: sum(d for _, d in chunks)
+        as_song = total(await self.publisher.encode(quiet, song=True))
+        as_speech = total(await self.publisher.encode(quiet))
+        self.assertAlmostEqual(as_speech, 3.7, delta=0.1)
+        self.assertAlmostEqual(as_song, 3.05, delta=0.1, msg='0.05초만 남기고 앞 무음 0.7초를 뺀다')
+        self.assertTrue(await pre_encode(self.config, quiet))
+        self.assertAlmostEqual(total(await self.publisher.encode(quiet, song=True)), as_song, delta=0.01)
 
     async def test_failed_pre_encode_leaves_nothing_behind(self):
         broken = self.root / 'broken.mp3'

@@ -33,7 +33,7 @@ from ..telemetry import Telemetry
 from .llm import REJECT, VOCAL_TAGS, DummyLlmClient, LlmClient, LlmError, strip_vocal
 from .repeats import WornPhrases
 from .safety import SafetyChecker, Subjective, split_sentences
-from .tts import TtsClient, TtsQuotaError
+from .tts import TtsClient, TtsQuotaError, trim_trailing_silence
 
 _ATTEMPTS = 2  # 최초 1회 + 재시도 1회
 # 앞 멘트의 대본이 나올 때까지 기다리는 상한 — 넘으면 앞 멘트를 모르는 채로 쓴다. 앞 호출이 느릴 때
@@ -433,6 +433,9 @@ class GenerationPipeline:
             logger.exception("TTS_FAILED %s %s", job.job_id, job.corner_type)
             raise _TtsFailed from exc
         self._log(job, "tts", started, time.time(), "ok")
+        if job.material.track_ref:
+            # 곡 소개 멘트 바로 뒤에는 곡이 나간다 — 끝 쉬는 시간과 TTS 끝 무음을 잘라 텀을 없앤다
+            duration_ms = trim_trailing_silence(out_path) or duration_ms
         self._pending_air[seg_id] = script.text
         while len(self._pending_air) > _PENDING_AIR_MAX:  # 송출 통보가 없는 실행(로컬)에서 쌓이지 않게
             self._pending_air.pop(next(iter(self._pending_air)))
