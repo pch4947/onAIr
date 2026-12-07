@@ -8,6 +8,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from .first_song import ensure_first_song_task
+from .replays import replay_labels
 from .streaming.hls import HlsPublisher
 from .votes import VOTE_KEYS
 
@@ -58,12 +59,15 @@ for i=1,#requests,2 do
  end
 end
 local station = cjson.decode(raw)
+local labels = cjson.decode(ARGV[6])
 redis.call('SET', ARGV[3] .. KEYS[1], raw)
 for i=1,#replays,2 do
  local replay = cjson.decode(replays[i+1])
  if not replay.ownerId then
   replay.ownerId = station.owner_id
   if station.test then replay.test = true end
+  -- 다시듣기 목록에 보일 방송 주제와 DJ 이름 (#442)
+  for key, value in pairs(labels) do replay[key] = value end
   redis.call('HSET', prefix .. ':replay-sessions', replays[i], cjson.encode(replay))
  end
 end
@@ -198,7 +202,8 @@ class StationLifecycle:
         keys += [f'engine:{self.sid}:in', f'engine:{self.sid}:out']
         ended = dict(record, status='ended', updated_at=time.time(), ended_at=time.time())
         if await self.redis.eval(CLEAN, len(keys) + 1, self.key, *keys, raw,
-                                 json.dumps(ended), f'archive:{generation}:', prefix, str(time.time())):
+                                 json.dumps(ended), f'archive:{generation}:', prefix, str(time.time()),
+                                 json.dumps(replay_labels(record))):
             self.state.hls = HlsPublisher(self.redis, self.state.settings, self.state.replay_sessions)
 
     async def tick(self):

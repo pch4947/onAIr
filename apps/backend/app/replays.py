@@ -71,6 +71,27 @@ class ReplaySessionStore:
             await pipe.execute()
 
 
+LIVE_STATUSES = ('preparing', 'started', 'stopping', 'cleaning')
+
+
+def replay_labels(station: dict | None) -> dict:
+    """다시듣기 한 칸에 보일 방송 주제와 DJ 이름 (#442). 주제는 엔진이 확정한 것(station.started)을 먼저 쓴다 —
+    호스트가 주제를 비워 두면 엔진이 정한다. 값이 없는 키는 뺀다."""
+    station = station or {}
+    config = station.get('config') or {}
+    result = station.get('engine_result')
+    topic = (result.get('topic') if isinstance(result, dict) else None) or config.get('topic')
+    dj_name = (config.get('persona') or {}).get('dj_name')
+    return {key: value.strip() for key, value in (('topic', topic), ('djName', dj_name))
+            if isinstance(value, str) and value.strip()}
+
+
+def with_live_labels(sessions: list[dict], station: dict | None) -> list[dict]:
+    """진행 중인 세션에는 아직 주제·DJ 이름이 없다(방송을 정리할 때 남긴다) — 지금 방송 기록에서 붙인다."""
+    live = replay_labels(station) if station and station.get('status') in LIVE_STATUSES else {}
+    return [session | live if session['endedAt'] is None else session for session in sessions]
+
+
 def public_replay(record: dict, bookmark_count: int, bookmarked: bool) -> dict:
     started = datetime.fromisoformat(record["startedAt"])
     ended = datetime.fromisoformat(record["endedAt"]) if record["endedAt"] else datetime.now(timezone.utc)
@@ -80,6 +101,8 @@ def public_replay(record: dict, bookmark_count: int, bookmarked: bool) -> dict:
         "durationSeconds": round(duration), "ongoing": record["endedAt"] is None,
         "vodUrl": f'/hls/{record["stationId"]}/vod/{record["id"]}/index.m3u8',
         "bookmarkCount": bookmark_count, "bookmarked": bookmarked,
+        # #442 이전에 끝난 방송은 남긴 값이 없어 null이다
+        "topic": record.get("topic"), "djName": record.get("djName"),
     }
 
 
@@ -107,7 +130,7 @@ async def list_replays(station_id: str, request: Request, current_user: User,
             # 테스트 방송 세션을 빼고 나눠야 쪽 수가 맞는다
             record = await current_record(request, station)
             every, _ = await station.replay_sessions.list(0, 2147483647)
-            shown = [s for s in every if not is_test_session(s, record)]
+            shown = with_live_labels([s for s in every if not is_test_session(s, record)], record)
             sessions, total = shown[offset:offset + limit], len(shown)
             marks = await station.replay_bookmarks.status_many(
                 [s["id"] for s in sessions], current_user["id"])
@@ -133,8 +156,8 @@ async def owned_sessions(request: Request, station, user_id: str) -> list[dict]:
     record = await current_record(request, station)
     legacy_owner = bool(record and record["owner_id"] == user_id)
     sessions, _ = await station.replay_sessions.list(0, 2147483647)
-    return [s for s in sessions if (s.get('ownerId') == user_id or ('ownerId' not in s and legacy_owner))
-            and not is_test_session(s, record)]
+    return with_live_labels([s for s in sessions if (s.get('ownerId') == user_id or ('ownerId' not in s and legacy_owner))
+                             and not is_test_session(s, record)], record)
 
 
 async def with_marks(pairs, user_id: str) -> list[dict]:
@@ -196,8 +219,10 @@ async def list_bookmarked_replays(request: Request, current_user: User,
             page = ranked[offset:offset + limit]
             records = {}
             for station in {id(st): st for _, _, st in page}.values():
-                records.update(await station.replay_sessions.get_many(
-                    [session_id for _, session_id, st in page if st is station]))
+                found = await station.replay_sessions.get_many(
+                    [session_id for _, session_id, st in page if st is station])
+                labeled = with_live_labels(list(found.values()), await current_record(request, station))
+                records.update((session['id'], session) for session in labeled)
             replays = await with_marks([(st, records[session_id]) for _, session_id, st in page
                                         if session_id in records], user_id)
     except (RedisError, TimeoutError):
