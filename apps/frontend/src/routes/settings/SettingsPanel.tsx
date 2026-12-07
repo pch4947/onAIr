@@ -97,7 +97,7 @@ export function SettingsPanel() {
       </Section>
 
       <Section title="알림">
-        <Row label="방송 알림" description="내 채팅·사연·신청곡이 방송에 나오면 화면에 알려 줘요">
+        <Row label="방송 알림" description="내 사연이 방송에 나오면 화면에 알려 줘요">
           <Toggle label="방송 알림" checked={shown.airedToast} onChange={(airedToast) => change({ airedToast })} />
         </Row>
       </Section>
