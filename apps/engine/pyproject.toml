@@ -22,6 +22,7 @@ onair-pairwise = "onair_engine.eval.pairwise:cli"
 onair-judge = "onair_engine.eval.judge:cli"
 onair-judge-defects = "onair_engine.eval.judge_defects:cli"
 onair-bank = "onair_engine.bank:cli"
+onair-retrieval = "onair_engine.eval.retrieval:cli"
 
 [build-system]
 requires = ["setuptools>=69"]
