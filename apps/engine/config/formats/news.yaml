@@ -22,10 +22,12 @@ corners:
   closing:
     title: 엔딩
     budget_sec: [20, 60]
+    hold: 방송을 마칠 준비를 하고 있습니다. 잠시만 기다려 주십시오.
     subjectivity: none
     steps:
       - kind: closing_farewell
         items: track
+        wait_sec: 60
     contract: {chat: closed, message: closed, board_story: closed, song_request: closed}
 
   music_intro:

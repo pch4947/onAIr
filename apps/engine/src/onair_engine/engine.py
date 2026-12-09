@@ -504,8 +504,9 @@ class StationEngine:
         if self.tracks.has_queued or now < self._pick_after:
             return False
         # 소개한 곡이 시작되면 백엔드가 그다음 곡을 알린다 — 그때까지 기다린다. 시작 통보가 오지 않으면 기다리지 않는다
+        # 엔딩에서는 기다리지 않는다 — 마지막 곡을 받을 시간이 1분 남짓이다. 백엔드도 곡을 알려 오면 새 곡이 앞 곡을 대체한다
         taken = self.tracks.taken_at
-        if taken is not None and now - taken < _PICK_TAKEN_WAIT_SEC:
+        if taken is not None and now - taken < _PICK_TAKEN_WAIT_SEC and not self.scheduler.in_closing:
             return False
         if self._pending_pick is not None:
             if now - self._pending_pick[2] < self.settings.song_pick_timeout_sec:
