@@ -281,6 +281,7 @@ def test_script_keeps_sourced_facts_only_for_sourced_angles(sourced):
     keep = "출처로 확인한 사실"
     assert (keep in block and "둘 이상을" in block) is sourced
     assert (keep in talk and "하나 이상" in talk) is sourced
+    assert ("소리 내어 읽는 대로 한글로" in block) is sourced, "출처의 숫자·영문 표기를 옮기면 TTS가 튄다"
 
 
 def test_plan_asks_once_more_when_the_reply_is_not_json(tmp_path):
