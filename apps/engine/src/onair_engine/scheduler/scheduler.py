@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
-from ..corners.run import CornerRun, MaterialSources, PlannedStep, Thread
+from ..corners.run import AWAIT_TRACK, CornerRun, MaterialSources, PlannedStep, Thread
 from ..corners.steps import (
     ASK_SONG,
     ASK_TOPIC,
@@ -54,7 +54,7 @@ from ..domain import (
     wire_state,
 )
 from ..format.clock import Clock, ClockEntry
-from ..format.spec import QUOTABLE, CornerSpec, FormatSpec, Intensity, Mode
+from ..format.spec import QUOTABLE, CornerSpec, FormatSpec, Intensity, Mode, StepSpec
 from ..glue import WIRE_KIND, GlueBank
 from ..inputs.aggregate import chat_trend
 from ..inputs.callbacks import CallbackStore
@@ -86,6 +86,12 @@ _MAX_EMPTY_CORNERS = 20
 _NO_MATERIAL_SLEEP_SEC = 3.0
 _WAIT = object()  # _next_planned: 낼 수 있는 단계가 지금은 없다
 _PENDING = object()  # _next_planned: 지금 코너가 투표 결과를 기다린다 — 곧 다시 본다
+_TRACK_WAIT = object()  # _next_planned: 곡 단계가 곡을 기다린다. 남은 멘트가 넉넉하다 — 곧 다시 본다
+# 마지막 곡을 기다리는 동안 (StepSpec.wait_sec). 남은 멘트가 이보다 적으면 한 멘트 더 잇는다 — 만드는 데 5~15초 걸린다
+_WAIT_TALK_BUFFER_SEC = 12.0
+_MAX_WAIT_TALKS = 3
+_HOLD_BUFFER_SEC = 4.0  # 이보다 적게 남았는데 이을 멘트가 아직 없으면 미리 합성한 대기 문구를 한 번 넣는다
+_FAREWELL_LEAD_SEC = 20.0  # 방송 종료가 이만큼 남으면 더 기다리지 않는다 — 끝인사를 만들 시간
 # v1 계약은 세그먼트당 요청 하나(request_ref)만 싣는다 — 참여 강도가 2여도 1건이고, 주 소재가 있는 멘트에는
 # 채팅을 함께 싣지 못한다. v2로 보낼 때(input_refs)만 여러 건을 싣는다 (#267)
 _V1_QUOTES_PER_SEGMENT = 1
@@ -665,6 +671,11 @@ class Scheduler:
                                                           step="game_reveal"))
                 await asyncio.sleep(_IDLE_SLEEP_SEC)
                 continue
+            if planned is _TRACK_WAIT:  # 마지막 곡을 기다린다 — 그동안 만든 멘트가 방송을 잇는다
+                self.telemetry.log_decision(ctx, Decision(action="wait", corner_type=self.current_corner,
+                                                          step="track_wait"))
+                await asyncio.sleep(_IDLE_SLEEP_SEC)
+                continue
             if planned is _WAIT:  # 진입할 수 있는 코너가 없다 — 소재(곡 등)가 들어오길 기다린다
                 self.telemetry.log_decision(ctx, Decision(action="no_material"))
                 await asyncio.sleep(_NO_MATERIAL_SLEEP_SEC)
@@ -721,6 +732,33 @@ class Scheduler:
         if (track := self.sources.tracks.take()) is not None:
             planned.items[0] = track
 
+    def _while_waiting_for_track(self, ctx: ScheduleContext):
+        """곡 단계가 곡을 기다리는 동안 낼 것 — 대기 문구, 잇는 멘트, 또는 _TRACK_WAIT. None이면 그만 기다린다.
+
+        마지막 곡은 그 뒤에 곡 차례가 없어 건너뛰면 곡 없이 방송이 끝난다. 백엔드가 곡을 찾아 받는 데
+        수십 초가 걸린다 — 그동안 멘트가 떨어지면 무음이 나므로 짧은 멘트로 잇는다.
+        """
+        run = self._run
+        assert run is not None
+        if self._end_at is not None and time.time() >= self._end_at - _FAREWELL_LEAD_SEC:
+            run.stop_waiting = True
+            return None
+        buffer, inflight = ctx.generated_buffer_sec, ctx.inflight_generations
+        # 앞 멘트를 아직 만드는 중이면 그 멘트가 잇는다. 잇는 멘트를 만드는 중인데 늦어지면 대기 문구가 받친다
+        if (buffer < _HOLD_BUFFER_SEC and not run.held and (inflight == 0 or run.wait_talks)
+                and self.glue.get(run.spec.corner_type, "hold") is not None):
+            run.held = True
+            return PlannedStep(run.spec, StepSpec(kind="glue", glue="hold"), [], run.label)
+        if inflight == 0 and buffer < _WAIT_TALK_BUFFER_SEC and run.wait_talks < _MAX_WAIT_TALKS:
+            run.wait_talks += 1
+            return PlannedStep(run.spec, StepSpec(kind="closing_wait"), [], run.label)
+        return _TRACK_WAIT
+
+    @property
+    def in_closing(self) -> bool:
+        """엔딩 코너를 진행 중이다 — 마지막 곡을 받을 차례가 이 코너 안에 있다."""
+        return self._run is not None and self._run.spec.corner_type == self.fmt.closing
+
     def _next_planned(self, ctx: ScheduleContext):
         """다음 단계. 엔딩까지 끝났으면 None, 지금은 진입할 코너가 없으면 _WAIT."""
         empty = 0
@@ -773,6 +811,11 @@ class Scheduler:
             planned = self._run.next_step()
             if planned is PENDING:
                 return _PENDING
+            if planned is AWAIT_TRACK:
+                planned = self._while_waiting_for_track(ctx)
+                if planned is None:  # 더 기다리지 않는다 — 곡 없이 그 단계를 낸다
+                    continue
+                return planned
             if planned is not None:
                 if planned.step.kind == "glue" and self.glue.get(
                         planned.corner.corner_type, planned.step.glue) is None:
@@ -966,10 +1009,13 @@ class Scheduler:
         step_kind = step.kind  # 조용한 방송에서는 꺼내는 단계가 이야기 덩어리로 바뀐다
         block: BlockScript | None = None
         if step.items == "track":
-            material.track = planned.items[0]
+            material.track = planned.items[0] if planned.items else None
             material.items = []
-            self._last_track = material.track
-            feature = self._song_requests.pop(material.track.get("request_id"), None)
+            if material.track is not None:
+                self._last_track = material.track
+                feature = self._song_requests.pop(material.track.get("request_id"), None)
+            else:  # 곡을 기다리다 끝내 받지 못했다 (StepSpec.wait_sec) — 곡 없이 방송을 닫는다
+                step_kind = "closing_goodbye"
         elif step.items in ("message", "board_story"):
             feature = planned.items[0]["request"]
             if step.items == "message":  # 긴 사연은 앞부분만 읽고 간추리는 단계로 바꾼다 (5.3절, #401)
@@ -1015,7 +1061,7 @@ class Scheduler:
         if point is not None:
             material.items = []
         anchor = self._anchor_for(planned)
-        if step.items == "track":
+        if step.items == "track" and material.track is not None:
             self._song_before = self._song_hold
             self._song_hold = (anchor.id, time.time())
             self._skipped = None  # 다음 곡이다 — 넘긴 곡을 알릴 자리는 지났다
@@ -1035,7 +1081,7 @@ class Scheduler:
         self._rotate_quote_form(material)
         # 이 뒤에 만드는 멘트는 이 곡이 끝난 뒤에 나간다 — 앞 곡이 끝나기 전에 온 글은 이제 받지 않는다 (_chat_since).
         # 이 곡 소개는 곡 앞에 나가므로 위에서 먼저 고른다. 더미 곡은 실제로 나가지 않아 경계로 세지 않는다
-        if step.items == "track" and not (material.track or {}).get("dummy"):
+        if step.items == "track" and material.track is not None and not material.track.get("dummy"):
             self._songs.append((anchor.id, time.time()))
             del self._songs[:-3]
             if intro:  # 이야기 구간이 끝나고 이 곡의 구간이 시작된다 — 곡이 끝나면 곡 마무리가 온다

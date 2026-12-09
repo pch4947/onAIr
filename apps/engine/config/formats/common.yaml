@@ -32,10 +32,12 @@ corners:
   closing:
     title: 엔딩
     budget_sec: [30, 90]
+    hold: 오늘의 마지막 순서, 잠시만 준비할게요.   # 곡을 기다리다 멘트가 떨어지면 한 번 넣는다
     steps:
       - kind: closing_lookback   # 오늘 방송 돌아보기 (반영 ④단계)
       - kind: closing_farewell   # 마지막 곡 소개 + 끝인사
         items: track
+        wait_sec: 60             # 곡이 아직 없으면 기다린다 — 그동안 짧은 멘트로 잇고, 끝내 없으면 곡 없이 끝인사
     contract: {chat: quote, message: closed, board_story: closed, song_request: closed}
 
   music_intro:

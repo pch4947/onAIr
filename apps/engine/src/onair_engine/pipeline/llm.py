@@ -139,6 +139,12 @@ _TEMPLATES: dict[str, list[str]] = {
     "closing_lookback": [
         "오늘 방송도 어느새 마무리할 시간이네요. 함께해 주셔서 정말 고마웠어요.",
     ],
+    "closing_wait": [
+        "오늘 나눈 이야기들, 저도 한동안 계속 생각날 것 같아요.",
+    ],
+    "closing_goodbye": [
+        "오늘 방송은 여기까지예요. 함께해 주셔서 고마웠어요, 지금까지 {dj}였습니다.",
+    ],
     "closing_farewell": [
         "마지막 곡 들려드리면서 인사할게요. {artist}의 {title}. 지금까지 {dj}였습니다.",
     ],

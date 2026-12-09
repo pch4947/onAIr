@@ -768,6 +768,21 @@ def _closing_farewell(m: Material) -> str:
     return text + "\n" + data_block(TRACK, info)
 
 
+def _closing_wait(m: Material) -> str:
+    """마지막 곡을 받는 동안 잇는 멘트 — 곡이 끝내 오지 않을 수 있어 곡을 약속하지 않는다."""
+    text = ("방송을 마무리하며 잠시 더 이어 가는 멘트를 1~2문장으로 작성하라. 오늘 나눈 이야기나 청취자 채팅에 "
+            "짧게 한마디 더 보태라. 곧 곡이 나온다고 약속하지 말고, 작별 인사는 아직 하지 않는다. "
+            "청취자에게 질문하거나 채팅을 보내 달라고 하지 않는다.")
+    return _with_topic(text, m)
+
+
+def _closing_goodbye(m: Material) -> str:
+    """마지막 곡을 받지 못했다 — 곡 소개 없이 방송을 닫는다."""
+    return ("곡 없이 방송을 닫는 작별 인사 멘트를 2문장 이내로 작성하라. 곡을 소개하거나 곡이 나온다고 말하지 않는다. "
+            "청취자에게 질문하지 않고, 채팅을 보내 달라고 하거나 다시 오겠다는 약속을 하지 않는다. "
+            "함께해 준 청취자에게 고마움을 전하며 마친다.")
+
+
 def _filler(m: Material) -> str:
     return _with_topic("곡 사이를 잇는 짧은 브릿지 멘트를 1~2문장으로 작성하라.", m)
 
@@ -804,6 +819,9 @@ STEP_KINDS: dict[str, StepKind] = {
     "news_item": StepKind("기사 하나를", _news_item, (20, 60)),
     "news_recap": StepKind("전한 소식을", _news_recap, (10, 30)),
     "closing_lookback": StepKind("돌아보는", _closing_lookback, (10, 30), quotable=True),
+    # 아래 두 단계의 표식은 끝인사(closing_farewell)보다 먼저 본다 — 지시문에 "끝인사"가 없지만 순서로도 막는다
+    "closing_wait": StepKind("잠시 더 이어 가는", _closing_wait, (5, 15), quotable=True),
+    "closing_goodbye": StepKind("곡 없이 방송을 닫는", _closing_goodbye, (5, 15)),
     "closing_farewell": StepKind("끝인사", _closing_farewell, (10, 30)),
     "filler": StepKind("브릿지", _filler, (5, 15)),
 }
