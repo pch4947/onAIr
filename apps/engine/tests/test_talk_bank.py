@@ -624,3 +624,15 @@ def test_load_config_reads_bank_settings(tmp_path):
     path.write_text(yaml.safe_dump(raw, allow_unicode=True), encoding="utf-8")
     settings = load_config(path)[1]
     assert settings.talk_bank_dir is None and settings.topic_usage_path is None and settings.embedder == "dummy"
+
+
+def test_scenario_bank_dir_override(tmp_path, monkeypatch):
+    """시나리오 실행기 engine.talk_bank_dir — 1은 운영 데이터셋, 0은 끔, 경로는 다른 데이터셋 (#421)."""
+    from onair_engine.scenario import runner
+    assert runner._bank_dir("1") == runner.ENGINE_ROOT / "config" / "talk_bank"
+    assert runner._bank_dir("0") is None
+    monkeypatch.setattr(runner, "ENGINE_ROOT", tmp_path)
+    (tmp_path / "other" / "items").mkdir(parents=True)
+    assert runner._bank_dir("other") == tmp_path / "other"
+    with pytest.raises(ValueError):
+        runner._bank_dir("missing")

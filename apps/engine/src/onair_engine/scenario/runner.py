@@ -86,10 +86,20 @@ def _flag(value) -> bool:
 
 
 def _bank_dir(value) -> Path | None:
-    return ENGINE_ROOT / "config" / "talk_bank" if _flag(value) else None
+    """1이면 운영 데이터셋, 0이면 끔, 그 밖의 값은 엔진 폴더 기준 데이터셋 폴더 (다른 데이터셋과 견줄 때, #421)."""
+    text = str(value).strip()
+    if _flag(text):
+        return ENGINE_ROOT / "config" / "talk_bank"
+    if text.lower() in ("", "0", "false", "no", "off"):
+        return None
+    path = ENGINE_ROOT / text
+    if not (path / "items").is_dir():
+        raise ValueError(f"engine.talk_bank_dir: {path}에 items 폴더가 없다")
+    return path
 
 
 # 이야깃거리 데이터셋은 기본으로 끈다 — 켜고 견줄 때: --variant bank:engine.talk_bank_dir=1,engine.embedder=gemini (#332).
+# 다른 데이터셋 폴더는 engine.talk_bank_dir=var/bank-breadth/talk_bank 처럼 엔진 폴더 기준 경로로 준다.
 # 방송별 사용 기록(topic_usage)은 열지 않는다: 회차끼리 영향을 주면 견줄 수 없다
 ENGINE_KEYS = {"target_buffer_sec": float, "max_concurrent_generations": int, "contract_version": int,
                "emit_song_picks": _flag,  # DJ 선곡을 끈 기준선: --set engine.emit_song_picks=0 (#295)
