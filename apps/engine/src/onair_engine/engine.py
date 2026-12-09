@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable
@@ -30,6 +31,7 @@ from .inputs.song_picks import Pick, SongPicker, confirmed_names
 from .inputs.stories import StoryPool
 from .inputs.story_judge import StoryJudge
 from .inputs.talk_bank import TalkBank, persona_text, shared_bank
+from .inputs.topic_facts import TavilySource, TopicFacts, WikiSource
 from .inputs.topic_plan import TopicPlan, angle_count
 from .inputs.topic_usage import DAYS as TOPIC_REUSE_DAYS
 from .inputs.topic_usage import TopicUsage
@@ -110,6 +112,10 @@ class EngineSettings:
     # 방송별로 쓴 갈래의 기록 — 기간 안에 다른 방송이 쓴 갈래를 규칙으로 뺀다. None이면 적지도 거르지도 않는다
     topic_usage_path: Path | None = None
     topic_reuse_days: float = TOPIC_REUSE_DAYS
+    # 특수한 주제의 사실 (#451, CORNER_DESIGN 5.9.1절) — 주제가 작품·인물·사건을 가리키면 출처에서 사실을 모아 갈래
+    # 계획에 넣는다. wiki(한국어 위키백과, topic_facts_contact 필요) | tavily(TAVILY_API_KEY 필요). 비면 쓰지 않는다
+    topic_facts: tuple[str, ...] = ()
+    topic_facts_contact: str = ""  # 위키백과 요청의 User-Agent에 넣는 연락처 — 위키미디어 정책상 필요하다
     # 뉴스 피드 읽기를 바꿔 끼운다 (URL → 바이트). 시나리오 실행기와 테스트가 네트워크 없이 돌릴 때 쓴다
     rss_fetch: Callable[[str], bytes] | None = None
     # 엔진→백엔드 이벤트의 계약 버전. 2면 segment.submitted에 input_refs·reflection_levels를, request.state에
@@ -236,6 +242,7 @@ class StationEngine:
         # 이 방송의 id — 방송별 사용 기록에서 "다른 방송"을 가린다. 스테이션 id는 고정 채널이라 쓸 수 없다 (#332)
         self._broadcast_id = new_id("bc")
         self._bank, self._usage = self._make_talk_sources()
+        self._facts = self._make_topic_facts()
         self.topic_plan = self._make_topic_plan(fmt)
         self.sources.votes.window_sec = settings.vote_window_sec
         self._dilemma_task: asyncio.Task | None = None  # 투표 고민 만들기 — 방송에 한 번
@@ -318,6 +325,20 @@ class StationEngine:
             return None, None
         return bank, usage
 
+    def _make_topic_facts(self) -> TopicFacts | None:
+        """특수한 주제의 사실 출처 (#451). 키나 연락처가 없는 출처는 빼고, 하나도 없으면 쓰지 않는다."""
+        s = self.settings
+        sources = []
+        for name in s.topic_facts:
+            if name == "wiki" and s.topic_facts_contact:
+                sources.append(WikiSource(s.topic_facts_contact))
+            elif name == "tavily" and os.environ.get("TAVILY_API_KEY"):
+                sources.append(TavilySource(os.environ["TAVILY_API_KEY"]))
+            else:
+                logger.warning("TOPIC_FACTS_SOURCE_OFF %s: %s (연락처·키가 없거나 모르는 출처)",
+                               self.config.station_id, name)
+        return TopicFacts(sources) if sources else None
+
     def _make_topic_plan(self, fmt) -> TopicPlan | None:
         """호스트가 정한 주제가 있고 이 형식에 주제 토크가 있을 때만 — 컨셉을 갈래로 펼치지는 않는다."""
         talks = any({s.kind, s.again} & {"talk_open", "talk_resume"}
@@ -330,7 +351,7 @@ class StationEngine:
             telemetry=self.telemetry, bank=self._bank, usage=self._usage,
             station_id=self.config.station_id, broadcast_id=self._broadcast_id, fmt=fmt.format,
             persona=persona_text(self.config.profile.concept, self.config.profile.tone),
-            gist_level=self._talk_gist,
+            gist_level=self._talk_gist, facts=self._facts,
         )
 
     def _tts_client(self, voice: str | None, profile: StationProfile) -> TtsClient:

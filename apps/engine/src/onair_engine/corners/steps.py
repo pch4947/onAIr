@@ -217,6 +217,10 @@ GIST_BLOCK_RULE = ("이 덩어리 전체가 아래 이번 갈래의 '하려는 �
                    "빛·소리·향기 같은 분위기 묘사와 위로하는 말은 덩어리 전체에서 한두 문장을 넘기지 않는다.")
 GIST_TALK_RULE = ("말할 거리는 아래 '하려는 말'을 풀어 가는 재료다. 분위기 묘사나 위로하는 말만으로 멘트를 채우지 않는다.")
 DJ_OPINION_RULE = "DJ 자신의 취향이나 의견을 말해도 된다."
+# 갈래 계획에 출처로 확인한 사실이 있어도 "말할 거리는 재료, 다 쓰지 않아도 된다"는 지시 아래 일반론으로 바뀌었다 —
+# 새 엔진이 가장 별로로 뽑힌 6번 중 5번이 그 이야기에 사실이 없었다 (#451, T-031 결과 5)
+FACT_KEEP_RULE = ("이번 갈래의 말할 거리에는 출처로 확인한 사실(이름, 날짜, 수치, 장면)이 들어 있다. 그 사실은 빼거나 "
+                  "뭉뚱그리지 않고 {n} 그대로 살려 말한다. 말할 거리에 없는 사실은 보태지 않는다.")
 # 고른 사람들이 가장 자주 적은 이유가 꾸밈말이었다 — "거래의 첫 박자", "식사의 마침표 같아", "각자의 고요로 돌아가는 불빛".
 # 예로 든 말은 프롬프트에 넣지 않는다(넣으면 그 낱말이 나온다, T-007)
 PLAIN_WORDS_RULE = ("사물이나 상황을 다른 것에 빗대는 비유와 시처럼 꾸민 표현은 쓰지 않는다. "
@@ -376,6 +380,12 @@ def _gist(m: Material, rule: str) -> str:
     return f" {rule} {DJ_OPINION_RULE}" + (f" {PLAIN_WORDS_RULE}" if level >= 2 else "")
 
 
+def _fact_keep(m: Material, n: str) -> str:
+    """갈래에 출처 있는 사실이 들어 있으면 그것을 대본에 살리라는 지시 (#451)."""
+    angle = m.extra.get("angle")
+    return f" {FACT_KEEP_RULE.format(n=n)}" if getattr(angle, "sourced", False) else ""
+
+
 def _angle_rule(m: Material, fresh: str) -> str:
     """이번 갈래를 어떻게 꺼낼지 — 하던 갈래면 잇고, 새 갈래면 앞 갈래에서 넘어온다."""
     if not m.extra.get("angle"):
@@ -425,7 +435,7 @@ def _talk(m: Material) -> str:
     if callback := m.extra.get("callback"):
         return _with_topic(f"{text} {CALLBACK_RULE}", m) + "\n" + data_block(CALLBACK, callback.text())
     if m.extra.get("angle"):
-        text += " 아래 이번 갈래의 말할 거리로 이야기한다." + _gist(m, GIST_TALK_RULE)
+        text += " 아래 이번 갈래의 말할 거리로 이야기한다." + _gist(m, GIST_TALK_RULE) + _fact_keep(m, "하나 이상")
     return _with_topic(text, m) + _angle(m)
 
 
@@ -459,6 +469,7 @@ def _talk_block(m: Material) -> str:
             text += f" {GIST_FREE_RULE} {DJ_OPINION_RULE}"
         else:
             text += _gist(m, GIST_BLOCK_RULE) or " 이번 갈래의 말할 거리를 문단에 차례로 풀어 쓴다."
+        text += _fact_keep(m, "덩어리 안에서 둘 이상을")
     else:
         text += " 오늘 주제에서 아직 하지 않은 말을 풀어 간다."
     if callback := m.extra.get("callback"):

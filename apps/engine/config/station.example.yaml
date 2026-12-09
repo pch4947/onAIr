@@ -40,6 +40,10 @@ pipeline:
                               # 운영(--serve)은 엔진을 띄울 때 미리 채운다. 손으로 채우기: onair-bank index --embedder gemini
   topic_usage: var/topic_usage.sqlite  # 방송별로 쓴 갈래의 기록 — 기간 안에 다른 방송이 쓴 갈래를 규칙으로 뺀다.
                               # 지우면 적지도 거르지도 않는다. 기록을 비우려면 파일을 지운다 (리허설을 여러 번 한 뒤 등)
+  topic_facts: [wiki, tavily] # 특수한 주제의 사실 (#451, CORNER_DESIGN 5.9.1절) — 주제가 작품·인물·사건을 가리키면
+                              # 위키백과·Tavily에서 출처가 있는 사실을 모아 갈래 계획에 넣는다. 고르는 일은 방송 LLM이 한다.
+                              # tavily는 TAVILY_API_KEY가 있어야 켜진다(없으면 경고만 남기고 위키백과만). 끄려면 []
+  topic_facts_contact: https://onair-radio.live  # 위키백과 요청의 User-Agent 연락처 (위키미디어 정책)
   talk_gist: 3                # 갈래마다 '하려는 말' 한 문장을 붙이고 이야기가 그 말을 풀어 가게 한다 (#374, T-022).
                               # 0 = 끔(말할 거리만 차례로), 1 = 하려는 말 + DJ의 취향·의견,
                               # 2 = 1 + 위로·공감을 바라는 주제는 마음을 알아주는 말로 + 비유 없이 평범한 말로
