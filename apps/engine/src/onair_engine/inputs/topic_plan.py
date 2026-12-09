@@ -72,6 +72,7 @@ class Angle:
     source: str | None = None  # 참고한 데이터셋 이야깃거리의 id — 새로 짠 갈래는 None
     gist: str = ""  # 이 갈래에서 DJ가 하려는 말 한 문장 — 없으면 말할 거리만 있다
     level: int = 0  # 설정 talk_gist — 대본 프롬프트(corners/steps.py)가 이 값을 보고 지시를 붙인다
+    sourced: bool = False  # 말할 거리에 출처로 확인한 사실이 들어 있다 (#451) — 대본이 사실을 빼지 않게 한다
 
     def text(self) -> str:
         head = [self.title] + ([f"하려는 말: {self.gist}"] if self.gist else [])
@@ -113,20 +114,26 @@ SOURCED_FACT_RULES = [
     ("- 사실은 말하듯이 풀어 쓴다. '~ 기준', '~에 따르면' 같은 문서 말투와 긴 숫자 나열은 쓰지 않는다. "
      "결말이나 반전 같은 스포일러는 쓰지 않는다."),
 ]
+# "손흥민 경기 보셨나요"에 함부르크 시절을, "한국시리즈 보셨나요?"에 1995년 시리즈를 말했다 — 사람이 "가장 최근
+# 경기에 초점을 둬야" 라고 짚었다 (T-031 결과 5)
+RECENT_FACT_RULE = ("- 주제는 이 대상의 가장 최근 일(경기, 대회, 공연, 컴백 같은 것)을 묻는다. 첫 갈래는 확인된 사실 가운데 "
+                    "가장 최근 일로 짜고, 지난 일은 그 일과 이어질 때만 쓴다.")
 
 
 def build_prompt(topic: str, count: int, forbidden: list[str] | None = None, *,
                  references: list | None = None, avoid: list[str] | None = None,
-                 taken: list[str] | None = None, gist_level: int = 0, facts: list[str] | None = None) -> Prompt:
+                 taken: list[str] | None = None, gist_level: int = 0, facts: list[str] | None = None,
+                 recent: bool = False) -> Prompt:
     """references는 찾아 둔 이야깃거리(BankItem), avoid는 다른 방송에서 다룬 갈래의 제목,
     taken은 이 방송에 이미 짜 둔 갈래의 제목(빠진 만큼 다시 짤 때). gist_level이 0이면 하려는 말을 붙이지 않는다.
-    facts는 출처에서 모은 사실 문장(inputs/topic_facts.py) — 있으면 그 안의 사실만 쓰게 한다."""
+    facts는 출처에서 모은 사실 문장(inputs/topic_facts.py) — 있으면 그 안의 사실만 쓰게 한다.
+    recent는 주제가 대상의 가장 최근 일을 묻는지 — 사실이 있을 때만 쓴다."""
     lines = [
         f"{MARKER}: 아래 주제를 서로 겹치지 않는 이야기 갈래 {count}개로 펼친다.",
         "- 갈래마다 짧은 제목 하나와 DJ가 말할 거리 4~6개를 붙인다.",
         "- 말할 거리는 순서대로 이어지게 쓴다. 앞의 것으로 이야기를 꺼내고, 가운데에서 풀어 가고, 마지막 것으로 마무리한다.",
     ]
-    fact_rules = SOURCED_FACT_RULES if facts else [FACT_RULE]
+    fact_rules = [*SOURCED_FACT_RULES, *([RECENT_FACT_RULE] if recent else [])] if facts else [FACT_RULE]
     if gist_level:
         lines += [*GIST_RULES, *fact_rules, NO_EXPERIENCE_RULE, OPINION_RULE]
         if gist_level >= 2:
@@ -242,6 +249,7 @@ class TopicPlan:
         self.gist_level = gist_level  # 설정 talk_gist — 0이면 하려는 말을 붙이지 않는다
         self._facts_source = facts
         self.facts: list[str] = []  # 이 방송의 갈래에 넣은 사실 문장 — 다시 짤 때도 같은 것을 준다
+        self.recent = False  # 주제가 대상의 가장 최근 일을 묻는가 (사실 모으기가 정한다)
         self._vectors: dict = {}  # 갈래 제목 → 벡터 (usage.screen이 만든 것). 꺼낼 때 기록에 함께 남긴다
         self._angles: list[Angle] = []
         self.used: list[Angle] = []  # 꺼낸 순서대로 — 다음 갈래 프롬프트에 "이미 다룬 갈래"로 넣는다
@@ -254,9 +262,8 @@ class TopicPlan:
         avoid = await self._aired_elsewhere()
         try:
             prompt = build_prompt(self._topic, self._count, self._forbidden, references=references, avoid=avoid,
-                                  gist_level=self.gist_level, facts=self.facts)
-            text = await self._llm.complete(prompt, max_tokens=self.max_tokens)
-            angles = parse_angles(text, [item.id for item in references])
+                                  gist_level=self.gist_level, facts=self.facts, recent=self.recent)
+            angles = await self._ask(prompt, [item.id for item in references])
         except (LlmError, ValueError, OSError) as exc:  # 제공자 장애·해석 실패
             if references:  # 찾아 둔 이야깃거리를 다듬지 않고 그대로 쓴다
                 log.warning("이야기 갈래 계획 실패, 찾아 둔 이야깃거리를 그대로 쓴다: %s", exc)
@@ -267,7 +274,8 @@ class TopicPlan:
                 angles, method = [], "failed"
         else:
             method = "llm"
-        angles = [replace(a, level=self.gist_level) for a in angles]
+        sourced = bool(self.facts) and method == "llm"  # 데이터셋을 그대로 쓴 갈래에는 사실이 없다
+        angles = [replace(a, level=self.gist_level, sourced=sourced) for a in angles]
         kept = [a for a in angles if self._violates(a.text()) is None]
         dropped = len(angles) - len(kept)
         reused: list[Angle] = []
@@ -287,6 +295,15 @@ class TopicPlan:
         if self._telemetry is not None:
             self._telemetry.log_topic_plan(kept, method, dropped=dropped, reused=[a.title for a in reused])
 
+    async def _ask(self, prompt, sources: list[str]) -> list[Angle]:
+        """갈래 계획을 받는다. 답이 JSON으로 읽히지 않으면 한 번 더 묻는다 — 갈래 없이 가면 방송 내내 주제 한 줄로
+        말한다. 2026-12-09 방송 37개 중 2개가 JSON이 깨져 그렇게 갔다 (T-031)."""
+        try:
+            return parse_angles(await self._llm.complete(prompt, max_tokens=self.max_tokens), sources)
+        except ValueError as exc:
+            log.warning("이야기 갈래 계획을 읽지 못해 한 번 더 묻는다: %s", exc)
+            return parse_angles(await self._llm.complete(prompt, max_tokens=self.max_tokens), sources)
+
     async def _refill(self, need: int, kept: list[Angle], avoid: list[str]) -> tuple[list[Angle], list[Angle]]:
         """다른 방송과 겹쳐 빠진 만큼 한 번 더 짠다 — (새 갈래, 이번에도 겹쳐 뺀 갈래).
 
@@ -297,9 +314,10 @@ class TopicPlan:
             return [], []
         try:
             prompt = build_prompt(self._topic, need, self._forbidden, avoid=list(dict.fromkeys(avoid)),
-                                  taken=[a.title for a in kept], gist_level=self.gist_level, facts=self.facts)
+                                  taken=[a.title for a in kept], gist_level=self.gist_level, facts=self.facts,
+                                  recent=self.recent)
             angles = parse_angles(await self._llm.complete(prompt, max_tokens=self.max_tokens))
-            angles = [replace(a, level=self.gist_level) for a in angles]
+            angles = [replace(a, level=self.gist_level, sourced=bool(self.facts)) for a in angles]
         except (LlmError, ValueError, OSError) as exc:
             log.warning("빠진 갈래를 다시 짜지 못했다: %s", exc)
             return [], []
@@ -327,6 +345,7 @@ class TopicPlan:
             return []
         if self._telemetry is not None:
             self._telemetry.log_topic_facts(self._topic, result)
+        self.recent = result.recent and bool(result.facts)
         return [f.text for f in result.facts]
 
     async def _aired_elsewhere(self) -> list[str]:

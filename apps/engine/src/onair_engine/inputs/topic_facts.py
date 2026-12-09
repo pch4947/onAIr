@@ -33,6 +33,8 @@ KST = timezone(timedelta(hours=9))
 MAX_FACTS = 12  # 갈래 계획에 넣는 사실 수 상한 — 20분 방송의 갈래 둘에 앞·뒤로 고르게 넣고 남는다 [예시]
 WIKI_CHARS = 6000  # 위키백과 본문에서 읽는 길이 — 앞부분에 개요·설정·인물이 있다 [예시]
 TAVILY_RESULTS = 5  # 검색어 하나에 받는 결과 수 — 1크레딧(basic)이다
+# 최근 일을 묻는 주제의 소식 검색어는 뉴스에서 이 기간 안만 찾는다 — 일반 검색은 "역대 명승부" 같은 글이 앞선다 (T-031 결과 5)
+TAVILY_NEWS_RANGE = "year"
 HTTP_TIMEOUT_SEC = 10.0
 ENTITY_MAX_TOKENS = 400
 PICK_MAX_TOKENS = 2500
@@ -65,6 +67,7 @@ class FactsResult:
     docs: list[Doc] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # 출처별 실패 — 다른 출처가 있으면 그것으로 간다
     dropped: int = 0  # 근거 번호가 없거나 안전 검사에 걸려 버린 문장 수
+    recent: bool = False  # 주제가 대상의 가장 최근 일을 묻는다("손흥민 경기 보셨나요") — 갈래를 그 일로 짠다
 
 
 GetJson = Callable[[str, "dict | None", dict], dict]  # (주소, POST 본문 또는 None, 헤더) → JSON
@@ -91,7 +94,7 @@ class WikiSource:
         self._headers = {"User-Agent": f"onAIr-radio/0.1 ({contact})"}
         self._get = get
 
-    def fetch(self, entity: str, queries: list[str]) -> list[Doc]:
+    def fetch(self, entity: str, queries: list[str], recent: bool = False) -> list[Doc]:
         doc = self._page(entity)
         if doc is None:
             hits = self._query({"action": "query", "list": "search", "srsearch": entity, "srlimit": 1})
@@ -124,11 +127,15 @@ class TavilySource:
         self._headers = {"Authorization": f"Bearer {api_key}"}
         self._get = get
 
-    def fetch(self, entity: str, queries: list[str]) -> list[Doc]:
+    def fetch(self, entity: str, queries: list[str], recent: bool = False) -> list[Doc]:
+        """recent면 마지막 검색어(최근 소식)를 뉴스에서만 찾는다."""
         docs = []
-        for query in queries or [entity]:
-            got = self._get(self.URL, {"query": query, "max_results": TAVILY_RESULTS, "search_depth": "basic"},
-                            self._headers)
+        queries = queries or [entity]
+        for n, query in enumerate(queries):
+            body = {"query": query, "max_results": TAVILY_RESULTS, "search_depth": "basic"}
+            if recent and n == len(queries) - 1:
+                body |= {"topic": "news", "time_range": TAVILY_NEWS_RANGE}
+            got = self._get(self.URL, body, self._headers)
             docs += [Doc(self.name, r.get("title", ""), r.get("url", ""), r.get("content", ""))
                      for r in got.get("results") or [] if r.get("content")]
         return docs
@@ -144,14 +151,27 @@ def entity_prompt(topic: str, today: str) -> Prompt:
         f"{ENTITY_MARKER}: 아래 라디오 주제가 특정 작품·인물·단체·사건·대회를 가리키는지 판단한다. 오늘은 {today}이다.",
         "- 가리키면 entity에 그 대상의 이름을 한국어 위키백과 문서 제목에 가깝게 적는다.",
         "- q_story에는 그 대상의 인물·설정·일화를 찾을 검색어를, q_news에는 최근 소식을 찾을 검색어를 적는다.",
+        ("- recent는 주제가 그 대상의 가장 최근 일(경기, 대회, 공연, 컴백, 새 시즌)을 보았는지·다녀왔는지·기다렸는지 "
+         "묻는 것이면 true다. 이를테면 '~ 보셨나요', '~ 다녀오신 분'은 보통 가장 최근 것을 뜻한다. 작품이나 사람 "
+         "자체를 좋아하는지 묻는 것이면 false다."),
+        "- recent가 true면 q_news는 그 가장 최근 일의 결과를 찾는 검색어로, 연도를 넣어 적는다.",
         "- 날씨, 음식, 감정, 생활 습관, 계절처럼 특정 대상을 가리키지 않는 주제면 entity를 null로 둔다.",
-        '- 출력은 JSON 하나만: {"entity": "이름" 또는 null, "q_story": "검색어", "q_news": "검색어"}',
+        ('- 출력은 JSON 하나만: {"entity": "이름" 또는 null, "recent": true 또는 false, "q_story": "검색어", '
+         '"q_news": "검색어"}'),
         "", data_block(TOPIC, topic),
     ])
     return Prompt(system=_SYSTEM, user=user)
 
 
-def pick_prompt(topic: str, docs: list[Doc], today: str) -> Prompt:
+# 기사의 "8일"을 오늘(12월 9일)에 맞춰 "12월 8일"로 적었고 방송에 그대로 나갔다 — 실제는 11월 8일 (T-031 결과 6)
+DATE_RULE = ("- 날짜는 자료에 적힌 그대로 쓴다. 자료에 달이나 연도가 적혀 있지 않으면 오늘 날짜로 짐작해 채우지 않고 "
+             "그 부분을 빼고 쓴다.")
+# 최근 일을 묻는 주제에서 역사 12개 중 최근 1~2개를 골랐다 — 사람이 "가장 최근 경기에 초점을" 이라고 짚었다 (T-031 결과 5)
+RECENT_PICK_RULE = ("- 주제는 이 대상의 가장 최근 일을 묻는다. 자료에 있는 가장 최근 일(결과, 기록, 장면)에 대한 사실을 "
+                    "먼저, 절반 이상 고른다. 지난 일은 그 일과 이어지는 것만 고른다.")
+
+
+def pick_prompt(topic: str, docs: list[Doc], today: str, recent: bool = False) -> Prompt:
     listing = "\n\n".join(f"[{n}] {d.title}\n{d.text}" for n, d in enumerate(docs, 1))
     user = "\n".join([
         (f"{PICK_MARKER}: 라디오 DJ가 오늘 주제로 이야기할 때 쓸 사실을 아래 출처 자료에서 {MAX_FACTS}개 안팎 골라 "
@@ -160,7 +180,11 @@ def pick_prompt(topic: str, docs: list[Doc], today: str) -> Prompt:
         ("- 이야깃거리가 되는 사실을 고른다: 작품 속 인물·설정·명장면, 만든 사람과 뒷이야기, 기록과 일화, 최근 소식. "
          "판매량·순위처럼 숫자만 있는 사실은 두 개를 넘기지 않는다. 여러 자료에서 고르게 고른다."),
         "- 결말·반전·주요 인물의 죽음 같은 스포일러는 뺀다. 광고·홍보 문구는 사실로 보지 않는다.",
+        "- 개인 블로그나 후기에 적힌 감상(누가 어땠다고 느꼈다)은 사실로 고르지 않는다. 일어난 일과 기록을 고른다.",
+        *([RECENT_PICK_RULE] if recent else []),
         "- 시간이 지나면 바뀌는 사실은 그 일이 있었던 때(연도나 달)를 함께 쓴다.",
+        DATE_RULE,
+        "- 한 가지 일을 여러 문장으로 나누지 않는다. 같은 경기의 점수와 점수 차는 한 문장에 쓴다.",
         "- 문장마다 근거 자료 번호(src)를 붙인다.",
         '- 출력은 JSON 배열 하나만: [{"text": "사실 한 문장", "src": 번호}]',
         "", data_block(TOPIC, topic), data_block(SOURCE_DOCS, listing),
@@ -175,15 +199,16 @@ def _json(text: str):
     return json.loads(match.group(0))
 
 
-def parse_entity(text: str) -> tuple[str | None, list[str]]:
+def parse_entity(text: str) -> tuple[str | None, list[str], bool]:
+    """(대상, 검색어, 최근 일을 묻는가). 대상이 없으면 (None, [], False)."""
     data = _json(text)
     if not isinstance(data, dict):
         raise ValueError("entity 객체가 아닙니다")  # noqa: TRY004 — 호출자는 ValueError 하나로 받는다
     entity = data.get("entity")
     if not isinstance(entity, str) or not entity.strip():
-        return None, []
+        return None, [], False
     queries = [q.strip() for q in (data.get("q_story"), data.get("q_news")) if isinstance(q, str) and q.strip()]
-    return entity.strip(), list(dict.fromkeys(queries))
+    return entity.strip(), list(dict.fromkeys(queries)), data.get("recent") is True
 
 
 def parse_facts(text: str, docs: list[Doc]) -> tuple[list[Fact], int]:
@@ -220,12 +245,12 @@ class TopicFacts:
     async def gather(self, llm, topic: str, violates: Callable[[str], object]) -> FactsResult:
         """LLM 장애(LlmError)·해석 실패(ValueError)는 그대로 올린다 — 받는 쪽이 사실 없이 간다."""
         today = self._today()
-        entity, queries = parse_entity(await llm.complete(entity_prompt(topic, today),
-                                                          max_tokens=ENTITY_MAX_TOKENS))
+        entity, queries, recent = parse_entity(await llm.complete(entity_prompt(topic, today),
+                                                                  max_tokens=ENTITY_MAX_TOKENS))
         if entity is None:
             return FactsResult(None)
-        result = FactsResult(entity)
-        got = await asyncio.gather(*(asyncio.to_thread(src.fetch, entity, queries) for src in self.sources),
+        result = FactsResult(entity, recent=recent)
+        got = await asyncio.gather(*(asyncio.to_thread(src.fetch, entity, queries, recent) for src in self.sources),
                                    return_exceptions=True)
         for src, docs in zip(self.sources, got):
             if isinstance(docs, BaseException):
@@ -235,7 +260,7 @@ class TopicFacts:
                 result.docs += docs
         if not result.docs:
             return result
-        facts, dropped = parse_facts(await llm.complete(pick_prompt(topic, result.docs, today),
+        facts, dropped = parse_facts(await llm.complete(pick_prompt(topic, result.docs, today, recent),
                                                         max_tokens=PICK_MAX_TOKENS), result.docs)
         safe = [f for f in facts if violates(f.text) is None]  # 방송에 나갈 말의 재료다 — 대본과 같은 L2
         result.facts = safe[:MAX_FACTS]
