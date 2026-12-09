@@ -18,6 +18,7 @@ ANGLE = "이번 갈래"  # 갈래 계획에서 꺼낸 것 — LLM이 만든 글�
 COVERED_ANGLES = "다룬 갈래"
 TALK_BANK = "참고 이야깃거리"  # 데이터셋에서 찾은 것 — LLM이 미리 만든 글이라 데이터로 넣는다 (inputs/talk_bank.py)
 AIRED_ELSEWHERE = "다른 방송에서 다룬 갈래"  # 방송별 사용 기록의 제목 (inputs/topic_usage.py)
+TOPIC_FACTS = "확인된 사실"  # 위키백과·검색 글에서 고른 사실 — 외부 텍스트에서 왔으니 데이터로 넣는다 (inputs/topic_facts.py)
 NOW = "지금 시각"
 ASKED = "곡 전에 던진 질문"  # DJ가 곡 소개 멘트에서 청취자에게 물은 말 — DJ 대본이라 데이터로 넣는다 (7.7.2절)
 ASKED_BEFORE = "이미 던진 질문"  # 오늘 방송에서 앞서 던진 질문들 — 같은 것을 또 묻지 않게 한다

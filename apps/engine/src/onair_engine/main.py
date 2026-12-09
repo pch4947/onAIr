@@ -95,6 +95,8 @@ def load_config(path: Path) -> tuple[StationConfig, EngineSettings]:
         embedder=pipe.get("embedder", "dummy"),
         topic_usage_path=Path(pipe["topic_usage"]) if pipe.get("topic_usage") else None,
         topic_reuse_days=float(pipe.get("topic_reuse_days", TOPIC_REUSE_DAYS)),
+        topic_facts=tuple(pipe.get("topic_facts") or ()),
+        topic_facts_contact=str(pipe.get("topic_facts_contact") or ""),
         tts=pipe.get("tts", "dummy"),
         tts_voice=pipe.get("tts_voice"),
         tts_cache_dir=Path(pipe["tts_cache_dir"]) if pipe.get("tts_cache_dir") else None,

@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS topic_plan_log (
 CREATE TABLE IF NOT EXISTS talk_bank_log (
     station_id TEXT, at REAL, topic TEXT, persona TEXT, skipped INTEGER, hits_json TEXT, error TEXT
 );
+CREATE TABLE IF NOT EXISTS topic_facts_log (
+    station_id TEXT, at REAL, topic TEXT, entity TEXT, facts_json TEXT, docs_json TEXT, dropped INTEGER,
+    error TEXT
+);
 CREATE TABLE IF NOT EXISTS aired_log (
     station_id TEXT, segment_id TEXT, at REAL, script TEXT
 );
@@ -451,6 +455,33 @@ class Telemetry:
             summary = f"이야깃거리 {len(hits)}건 찾음" + (f" (다른 방송이 써서 {skipped}건 제외)" if skipped else "")
         # 패널은 topic_plan 종류로 묶어 보여 준다 — 새 종류를 만들면 프론트가 색을 모른다
         self._event("topic_plan", summary, persona=persona, skipped=skipped, hits=hits, error=error)
+        self._db.commit()
+
+    def log_topic_facts(self, topic: str, result, error: str | None = None) -> None:
+        """특수한 주제의 사실 (#451) — 찾은 대상, 고른 사실과 출처 주소, 읽은 글. 실패하면 error만.
+
+        출처 주소를 남겨 두어야 방송에 나간 사실이 어디서 왔는지 되짚을 수 있다.
+        """
+        entity = result.entity if result else None
+        facts = [{"text": f.text, "url": f.url, "title": f.title} for f in result.facts] if result else []
+        docs = [{"source": d.source, "title": d.title, "url": d.url} for d in result.docs] if result else []
+        errors = "; ".join(result.errors) if result and result.errors else None
+        dropped = result.dropped if result else 0
+        self._db.execute("INSERT INTO topic_facts_log VALUES (?,?,?,?,?,?,?,?)",
+                         (self.station_id, time.time(), topic, entity, json.dumps(facts, ensure_ascii=False),
+                          json.dumps(docs, ensure_ascii=False), dropped, error or errors))
+        if error:
+            summary = "사실 모으기 실패 → 사실 없이 갈래를 짠다"
+        elif entity is None:
+            summary = "특정 대상이 없는 주제 → 사실을 찾지 않음"
+        else:
+            sources = len({d["url"] for d in docs})
+            summary = f"'{entity}' 사실 {len(facts)}개 모음 (출처 글 {sources}개)"
+            if errors:
+                summary += " — 일부 출처 실패"
+        # 패널은 topic_plan 종류로 묶어 보여 준다 — 새 종류를 만들면 프론트가 색을 모른다
+        self._event("topic_plan", summary, entity=entity, facts=[f["text"] for f in facts],
+                    sources=[f["url"] for f in facts], error=error or errors)
         self._db.commit()
 
     def log_topic_plan(self, angles: list, method: str, dropped: int = 0,
