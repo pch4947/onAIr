@@ -35,9 +35,34 @@ def _pairs(words: list[str]) -> set[tuple[str, str]]:
     return set(pairwise(words))
 
 
-def _phrases(text: str) -> set[str]:
-    words = _words(text)
+def _phrases(words: list[str]) -> set[str]:
     return {" ".join(words[i:i + n]) for n in _SIZES for i in range(len(words) - n + 1)}
+
+
+def _compact(text: str) -> str:
+    return "".join(ch for ch in text if ch.isalnum())
+
+
+def has_phrase(text: str, phrases: list[str] | tuple[str, ...]) -> bool:
+    """대본에 입버릇이 들었는지 — 띄어쓰기와 문장부호는 보지 않는다("가자 가자!" = "가자, 가자")."""
+    compact = _compact(text)
+    return any(_compact(p) and _compact(p) in compact for p in phrases)
+
+
+def _without(words: list[str], own: list[str] | tuple[str, ...]) -> list[list[str]]:
+    """대본 어절에서 입버릇을 걷어 낸 조각들 — 조각을 넘는 묶음은 만들지 않는다."""
+    spans = [ws for ws in (_words(p) for p in own) if ws]
+    pieces: list[list[str]] = [[]]
+    i = 0
+    while i < len(words):
+        hit = next((ws for ws in spans if words[i:i + len(ws)] == ws), None)
+        if hit:
+            pieces.append([])
+            i += len(hit)
+        else:
+            pieces[-1].append(words[i])
+            i += 1
+    return [p for p in pieces if p]
 
 
 class WornPhrases:
@@ -55,13 +80,19 @@ class WornPhrases:
         self._words.clear()
         self._scripts = 0
 
-    def add(self, script: str, material: str = "") -> None:
+    def add(self, script: str, material: str = "", own: list[str] | tuple[str, ...] = ()) -> None:
         """대본 하나를 센다. 소재(프롬프트의 곡 제목·청취자 글·주제)에 있는 말이 든 묶음은 세지 않는다 —
-        DJ의 말버릇이 아니라 말해야 하는 내용이다. 소재와 이어진 두 어절이 겹치면 소재의 말로 본다."""
+        DJ의 말버릇이 아니라 말해야 하는 내용이다. 소재와 이어진 두 어절이 겹치면 소재의 말로 본다.
+
+        own은 페르소나의 입버릇이다 — 되풀이해 들려야 하는 말이라 세지 않는다. 세던 때는 세 어절 입버릇이 두 멘트에
+        나오면 "이미 여러 번 쓴 표현"으로 알려져 더 나오지 않았고, 새벽의 "천천히 가요"는 분위기 낱말 "천천히"에 걸렸다 (#454)
+        """
         self._scripts += 1
-        self._words.update(word for word in MOOD_WORDS if word in script and word not in material)
+        pieces = _without(_words(script), own)
+        rest = " ".join(" ".join(piece) for piece in pieces)
+        self._words.update(word for word in MOOD_WORDS if word in rest and word not in material)
         given = _pairs(_words(material))
-        for phrase in _phrases(script):
+        for phrase in set().union(*(_phrases(piece) for piece in pieces)):
             if not _pairs(phrase.split()) & given:
                 self._counts[phrase] += 1
                 self._last_seen[phrase] = self._scripts

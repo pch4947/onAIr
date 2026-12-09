@@ -245,7 +245,7 @@ class ExperimentSpec(BaseModel):
 | 순서 | 블록 | 주입 주체 | 현재 코드 |
 |---|---|---|---|
 | 1 | 정체성·컨셉 | persona | `system_prompt()`의 "당신은 … DJ {dj_name}다. DJ의 이름은 '{dj_name}'이다." — **있음**. 이름을 따로 한 번 더 적는다 — 앞 문장만 있으면 이름을 '새벽다'로 읽을 때가 있다(ENGINE_TUNING_LOG T-016) |
-| 2 | 말투 규칙 + few-shot 예시 | persona | `말투는 {tone}` + 말투에 적힌 행동을 되풀이하지 않는 규칙(`TONE_HABIT_RULE`, #388) + 입버릇(빈도 제한) + `examples` 데이터 블록 — **있음** |
+| 2 | 말투 규칙 + few-shot 예시 | persona | `말투는 {tone}` + 말투에 적힌 행동을 되풀이하지 않는 규칙(`TONE_HABIT_RULE`, #388) + 입버릇(빈도 제한) + `examples` 데이터 블록 — **있음**. 입버릇은 되풀이 집계에서 빠지고, 입버릇 없이 다섯 멘트가 지나면 파이프라인이 다음 멘트에 쓸 차례라고 알린다(`_signature_note`, #454, ENGINE_TUNING_LOG T-032) |
 | 3 | 금지 사항 | persona | `forbidden` — **있음** |
 | 4 | 출력 형식 + 이번 세그먼트의 시간 예산 | 편성 관리자 / 코너 | 출력 형식은 `SPOKEN_RULES` — **있음**. 시간 예산은 코너 user 프롬프트의 "N문장 이내"로만 표현 — **부분** |
 | 5 | 부적합 요청이면 대본 대신 `REJECT` 출력 (안전 계층 L1) | 엔진 공통 | `L1_GUARD` — **있음** |
