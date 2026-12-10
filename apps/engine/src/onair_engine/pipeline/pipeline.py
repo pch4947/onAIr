@@ -564,9 +564,12 @@ class GenerationPipeline:
         """입버릇 없이 SIGNATURE_GAP 멘트가 지났으면 이번 멘트에 하나 쓰라고 알린다 (#454).
 
         낭독(그대로 읽을 글이 있는 멘트)과 주관 금지 코너에는 알리지 않는다 — 입버릇을 넣을 자리가 아니다.
+        채팅·사연·신청곡을 받는 멘트에도 알리지 않는다. 청취자의 말에 답하는 자리라 입버릇이 엉뚱하게 끼어든다 —
+        메뚜기 시절 이야기를 한 채팅을 읽고 "무야호"라고 했다 (T-033). 차례는 지나가지 않고 DJ 혼자 말하는 다음 멘트로 넘어간다.
         """
         phrases = self.profile.signature_phrases
-        if (not phrases or job.plain or job.material.must_read is not None
+        m = job.material
+        if (not phrases or job.plain or m.must_read is not None or m.quotes or m.mood or m.feature_ref
                 or self._since_signature < SIGNATURE_GAP):
             return ""
         where = "이번 대본의 문단 가운데 한 곳에" if job.block is not None else "이번 멘트에"

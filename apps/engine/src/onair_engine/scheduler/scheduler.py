@@ -330,6 +330,7 @@ class Scheduler:
         self._last_talk_corner: str | None = None  # 곡 소개가 아닌 마지막 코너
         self._song_since_talk = False  # 그 코너 뒤에 곡이 나갔다
         self._last_track: dict | None = None  # 마지막으로 소개한 곡 — 곡 뒤 첫 멘트가 받는다
+        self._promised: dict | None = None  # 아티스트 이야기가 예고한 곡 — 신청곡이 끼어들면 곡 소개가 바로잡는다
         self._song_returns = 0  # 곡 뒤에 말을 이은 횟수 — 방금 나간 곡을 알려 주는 간격(back_announce_every)을 센다
         self._quiet_visits = 0  # 조용한 동안 한 번에 쓴 진입 수 — 몇 번에 한 번은 곡 이야기로 쉬어 간다
         # 청취자 투표로 넘긴 곡 (#405) — 곡 뒤 첫 멘트가 넘겼다는 것을 안다. 다음 곡 소개를 만들면 지운다
@@ -958,6 +959,7 @@ class Scheduler:
         self._sem = asyncio.Semaphore(self.max_concurrent)
         self._steer_pending = False
         self._ask_pending = False
+        self._promised = None  # 아티스트 이야기 뒤의 곡 소개로 이어지지 않는다
         self._wrap_owed = self._wrapping = None  # 운영자가 흐름을 바꿨다 — 지난 곡은 마무리하지 않는다
         self.sources.votes.abandon()  # 진행 중인 투표 라운드를 접는다 — 열린 투표의 결과는 받지 않는다
         if self._deferred is not None:  # 만들 때를 기다리던 곡 소개 — 곡을 되돌린다
@@ -1013,9 +1015,14 @@ class Scheduler:
             material.items = []
             if material.track is not None:
                 self._last_track = material.track
+                promised, self._promised = self._promised, None
+                if promised and promised.get("track_ref") != material.track.get("track_ref"):
+                    material.extra["promised"] = promised
                 feature = self._song_requests.pop(material.track.get("request_id"), None)
             else:  # 곡을 기다리다 끝내 받지 못했다 (StepSpec.wait_sec) — 곡 없이 방송을 닫는다
                 step_kind = "closing_goodbye"
+        elif step.items == "next_track":
+            self._promised = planned.items[0]
         elif step.items in ("message", "board_story"):
             feature = planned.items[0]["request"]
             if step.items == "message":  # 긴 사연은 앞부분만 읽고 간추리는 단계로 바꾼다 (5.3절, #401)
@@ -1741,6 +1748,9 @@ class Scheduler:
             self._jobs.pop(seq, None)
             if not (sub and sub.music_ref) or seq in self._abandoned:
                 self._release_song(job)
+            if (job.step == "artist_talk" and (sub is None or job.provider_failed)
+                    and self._promised is not None and self._promised in job.material.items):
+                self._promised = None  # 예고가 나가지 않았다 — 바로잡을 것이 없다
             settled = seq in self._settling
             self._settling.discard(seq)
             if seq in self._abandoned:
