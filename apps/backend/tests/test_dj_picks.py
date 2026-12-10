@@ -15,7 +15,7 @@ from redis.asyncio import Redis
 from app import dj_picks
 from app.dj_picks import resolve_pick
 from app.config import Settings
-from app.messaging.consumer import GROUP, EngineConsumer
+from app.messaging.consumer import ACCEPT, GROUP, EngineConsumer
 from app.messaging.contracts import TrackSuggest, decode
 from app.music import ENQUEUE, TrackCandidate
 from app.streaming.tracks import deliver_start
@@ -158,6 +158,14 @@ class ResolvePickTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.music.enqueue.await_count, 2)
         self.assertEqual(failed_reason(state)['reason'], 'unavailable')
 
+    async def test_song_requested_while_the_pick_was_searched_is_not_queued_again(self):
+        state = fake_state()
+        requested = [json.dumps({'track': {'track_ref': 'yt:aaaaaaaaaaa'}})]
+        state.redis.hvals.side_effect = [[], requested, requested]  # 검색하는 사이에 같은 곡 신청이 들어왔다
+        with patch.object(dj_picks, 'search_youtube', AsyncMock(side_effect=[[hit()], [hit('bbbbbbbbbbb')]])):
+            self.assertEqual(await resolve_pick(state, suggest('신청된 곡', '다른 곡')), 'queued')
+        self.assertEqual([call.args[0] for call in state.music.enqueue.await_args_list], ['bbbbbbbbbbb'])
+
     async def test_search_outage_is_unavailable_and_busy_download_is_busy(self):
         state = fake_state()
         with patch.object(dj_picks, 'search_youtube', AsyncMock(side_effect=HTTPException(503, 'down'))):
@@ -200,8 +208,8 @@ class DjPickRedisTests(unittest.IsolatedAsyncioTestCase):
         await self.redis.delete(*keys)
         await self.redis.aclose()
 
-    async def enqueue(self, key, source='playlist', **extra):
-        row = {**segment('music'), 'id': key, 'station_id': self.station, 'music_ref': 'yt:' + key}
+    async def enqueue(self, key, source='playlist', song=None, **extra):
+        row = {**segment('music'), 'id': key, 'station_id': self.station, 'music_ref': 'yt:' + (song or key)}
         meta = dict(track=dict(track_ref=row['music_ref'], title=key, artist='test', duration_ms=8000),
                     source=source, **extra)
         keys = [self.prefix + ':' + suffix for suffix in
@@ -279,6 +287,36 @@ class DjPickRedisTests(unittest.IsolatedAsyncioTestCase):
         await self.redis.hset(self.prefix + ':segment-states', 'dj1', json.dumps({'state': 'PLAYED'}))
         await self.start('req1')
         self.assertEqual(await self.redis.hget(self.prefix + ':track-plan', 'next'), 'req2')
+
+    async def introduce(self, intro_id, song):
+        keys = [self.prefix + ':' + suffix for suffix in
+                ('segments', 'queue', 'tracks', 'track-plan', 'intro-tracks', 'segment-states')]
+        result = await self.redis.eval(ACCEPT, 6, *keys, intro_id, json.dumps({'id': intro_id}), '1', 'yt:' + song)
+        self.assertEqual(result, 1)
+        return await self.redis.hget(self.prefix + ':intro-tracks', intro_id)
+
+    async def test_requesting_the_waiting_dj_song_plays_it_once_as_the_request(self):
+        """DJ가 골라 둔 곡을 청취자가 신청했더니 DJ 몫과 신청 몫이 차례로 두 번 나갔다."""
+        await self.enqueue('dj1', 'dj', song='same', suggest_id='sg_1', candidate=0)
+        await self.enqueue('req1', 'request', song='same')
+        self.assertEqual(await self.redis.lrange(self.prefix + ':queue', 0, -1), ['req1'])
+        self.assertEqual([p['source'] for p in await self.queued()], ['dj', 'request'])
+        self.assertEqual(await self.introduce('intro', 'same'), 'req1', '신청자를 소개한 곡이 그 신청의 곡이다')
+        await self.start('req1')
+        self.assertIsNone(await self.redis.hget(self.prefix + ':track-plan', 'next'), '같은 곡이 다시 나가지 않는다')
+
+    async def test_dj_song_already_introduced_or_different_stays_when_a_request_arrives(self):
+        await self.enqueue('dj1', 'dj', song='same', suggest_id='sg_1', candidate=0)
+        await self.enqueue('dj2', 'dj', song='other', suggest_id='sg_2', candidate=0)
+        self.assertEqual(await self.introduce('intro', 'same'), 'dj1')
+        await self.enqueue('req1', 'request', song='same')
+        self.assertEqual(await self.redis.lrange(self.prefix + ':queue', 0, -1), ['dj1', 'dj2', 'intro', 'req1'])
+
+    async def test_intro_reserves_the_announced_song_when_the_playlist_holds_the_same_one(self):
+        await self.enqueue('list1', song='same')
+        await self.enqueue('req1', 'request', song='same')
+        self.assertEqual(await self.introduce('intro', 'same'), 'req1')
+        self.assertIn('list1', await self.redis.lrange(self.prefix + ':queue', 0, -1), '호스트가 넣은 곡은 빼지 않는다')
 
     async def test_resolve_pick_reports_failure_on_the_engine_stream_once(self):
         music = SimpleNamespace(lock=asyncio.Lock(), enqueue=AsyncMock())

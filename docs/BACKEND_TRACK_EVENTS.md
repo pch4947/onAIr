@@ -42,6 +42,8 @@
 - 넣지 못하면 `track.suggest_failed`(`not_found` · `unavailable` · `busy` · `not_needed`)를 엔진에 보냅니다. 제안 하나에 최대 240초를 씁니다.
 - 다음 곡이 이미 정해져 있으면(`track-plan`의 `next`) 찾지 않고 `not_needed`로 답합니다.
 - 곡 순서(`streaming/tracks.py`): DJ 선곡은 신청곡처럼 정해 둔 다음 곡을 밀어내지 않고, 플레이리스트에도 넣지 않습니다(되풀이 재생되지 않음).
+- 기다리는 DJ 선곡과 같은 곡(`track_ref`)을 청취자가 신청하면 DJ 선곡을 대기열에서 빼고 신청곡만 남깁니다. 이미 소개한 DJ 선곡은 그대로 나갑니다. 호스트가 넣은 플레이리스트 곡은 빼지 않습니다.
+- 대기열에 같은 곡이 여럿이면 곡 소개는 `track.queued`로 알린 다음 곡(`track-plan`의 `next`)을 예약합니다.
 - 같은 제안이 다시 전달되면 무시합니다(`dj-suggest:{suggest_id}` 표시, 6시간 뒤 만료).
 
 ## 음원 등록 API

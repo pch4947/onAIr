@@ -34,12 +34,17 @@ end
 if ARGV[3] == '1' and ARGV[4] ~= '' then
  local found = nil
  local playing = redis.call('HGET', KEYS[4], 'playing')
+ -- 같은 곡이 여럿이면 다음 곡으로 알린 것을 예약한다 — 엔진은 그 곡(과 신청자)을 소개했다
+ local announced = redis.call('HGET', KEYS[4], 'next')
  for _, id in ipairs(redis.call('LRANGE', KEYS[2], 0, -1)) do
   local meta = redis.call('HGET', KEYS[3], id)
   if id ~= playing and meta and cjson.decode(meta).track.track_ref == ARGV[4] then
    local state = redis.call('HGET', KEYS[6], id)
    local terminal = state and cjson.decode(state).state
-   if terminal ~= 'PUBLISHED' and terminal ~= 'PLAYED' and terminal ~= 'FAILED' then found = id; break end
+   if terminal ~= 'PUBLISHED' and terminal ~= 'PLAYED' and terminal ~= 'FAILED' then
+    if id == announced then found = id; break end
+    found = found or id
+   end
   end
  end
  if not found then return -2 end
