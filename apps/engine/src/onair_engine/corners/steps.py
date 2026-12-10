@@ -217,6 +217,13 @@ GIST_BLOCK_RULE = ("이 덩어리 전체가 아래 이번 갈래의 '하려는 �
                    "빛·소리·향기 같은 분위기 묘사와 위로하는 말은 덩어리 전체에서 한두 문장을 넘기지 않는다.")
 GIST_TALK_RULE = ("말할 거리는 아래 '하려는 말'을 풀어 가는 재료다. 분위기 묘사나 위로하는 말만으로 멘트를 채우지 않는다.")
 DJ_OPINION_RULE = "DJ 자신의 취향이나 의견을 말해도 된다."
+# 갈래 계획에 출처로 확인한 사실이 있어도 "말할 거리는 재료, 다 쓰지 않아도 된다"는 지시 아래 일반론으로 바뀌었다 —
+# 새 엔진이 가장 별로로 뽑힌 6번 중 5번이 그 이야기에 사실이 없었다 (#451, T-031 결과 5)
+# "그대로 살려"라고 했더니 출처의 표기(2026년, 12대 1, BLG)까지 그대로 옮겨 TTS가 그 부분만 다른 톤으로 읽었다 —
+# 주제 이야기 중 숫자가 든 멘트 0% → 31%, 영문 0% → 8%. 사용자가 "TTS가 튀는 느낌"이라고 짚었다 (2026-12-09, T-031 결과 7)
+FACT_KEEP_RULE = ("이번 갈래의 말할 거리에는 출처로 확인한 사실(이름, 날짜, 수치, 장면)이 들어 있다. 그 사실은 빼거나 "
+                  "뭉뚱그리지 않고 {n} 살려 말한다. 말할 거리에 없는 사실은 보태지 않는다. 다만 숫자와 영문 이름·약어는 "
+                  "말할 거리의 표기를 옮기지 않고 소리 내어 읽는 대로 한글로 쓴다.")
 # 고른 사람들이 가장 자주 적은 이유가 꾸밈말이었다 — "거래의 첫 박자", "식사의 마침표 같아", "각자의 고요로 돌아가는 불빛".
 # 예로 든 말은 프롬프트에 넣지 않는다(넣으면 그 낱말이 나온다, T-007)
 PLAIN_WORDS_RULE = ("사물이나 상황을 다른 것에 빗대는 비유와 시처럼 꾸민 표현은 쓰지 않는다. "
@@ -376,6 +383,12 @@ def _gist(m: Material, rule: str) -> str:
     return f" {rule} {DJ_OPINION_RULE}" + (f" {PLAIN_WORDS_RULE}" if level >= 2 else "")
 
 
+def _fact_keep(m: Material, n: str) -> str:
+    """갈래에 출처 있는 사실이 들어 있으면 그것을 대본에 살리라는 지시 (#451)."""
+    angle = m.extra.get("angle")
+    return f" {FACT_KEEP_RULE.format(n=n)}" if getattr(angle, "sourced", False) else ""
+
+
 def _angle_rule(m: Material, fresh: str) -> str:
     """이번 갈래를 어떻게 꺼낼지 — 하던 갈래면 잇고, 새 갈래면 앞 갈래에서 넘어온다."""
     if not m.extra.get("angle"):
@@ -425,7 +438,7 @@ def _talk(m: Material) -> str:
     if callback := m.extra.get("callback"):
         return _with_topic(f"{text} {CALLBACK_RULE}", m) + "\n" + data_block(CALLBACK, callback.text())
     if m.extra.get("angle"):
-        text += " 아래 이번 갈래의 말할 거리로 이야기한다." + _gist(m, GIST_TALK_RULE)
+        text += " 아래 이번 갈래의 말할 거리로 이야기한다." + _gist(m, GIST_TALK_RULE) + _fact_keep(m, "하나 이상")
     return _with_topic(text, m) + _angle(m)
 
 
@@ -459,6 +472,7 @@ def _talk_block(m: Material) -> str:
             text += f" {GIST_FREE_RULE} {DJ_OPINION_RULE}"
         else:
             text += _gist(m, GIST_BLOCK_RULE) or " 이번 갈래의 말할 거리를 문단에 차례로 풀어 쓴다."
+        text += _fact_keep(m, "덩어리 안에서 둘 이상을")
     else:
         text += " 오늘 주제에서 아직 하지 않은 말을 풀어 간다."
     if callback := m.extra.get("callback"):
@@ -512,12 +526,29 @@ def split_block(raw: str, parts: int, *, keep_vocal: bool = False) -> list[str]:
     return texts
 
 
+# 멘트를 쓰는 때에는 다음 곡을 모른다. 사연이 "가요제 곡 하나 틀어 주세요"로 끝나자 DJ가 "냉면 들을게!"라고 했고,
+# 실제로는 대기열에 있던 다른 곡이 나갔다 (T-033). 틀 곡을 아는 곡 소개와 마지막 곡에는 붙이지 않는다
+NO_SONG_PROMISE_RULE = ("청취자의 글에 곡을 틀어 달라는 말이 있어도 어떤 곡을 틀겠다거나 이어서 나온다고 말하지 않는다. "
+                        "다음에 나갈 곡은 따로 정해진다.")
+# 아티스트 이야기를 한 뒤에 신청곡이 들어오면 백엔드는 신청곡을 먼저 튼다 — "다음은 프로미스나인 곡이야" 뒤에 키키가 나갔다
+SONG_CHANGED_RULE = ("바로 앞 멘트에서 아래 예고한 곡의 가수 이야기를 하며 그 곡이 이어진다고 했는데, 그사이 순서가 바뀌었다. "
+                     "첫 문장에서 다른 곡을 먼저 듣게 됐다고 짧게 알리고 이번 곡을 소개한다. 예고한 곡의 제목은 말하지 않는다.")
+PROMISED = "예고한 곡"
+
+
 def _artist_talk(m: Material) -> str:
     return ("다음에 나갈 곡의 아티스트나 장르에 대해 이야기하는 멘트를 3문장 이내로 작성하라. "
             "곡 제목은 아직 말하지 않는다.\n" + data_block(TRACK, track_line(m.items[0])))
 
 
 def _music_intro(m: Material) -> str:
+    text = _track_intro(m)
+    if promised := m.extra.get("promised"):
+        text += f"\n{SONG_CHANGED_RULE}\n" + data_block(PROMISED, track_line(promised))
+    return text
+
+
+def _track_intro(m: Material) -> str:
     assert m.track is not None
     # 곡 제목·아티스트는 외부 텍스트다 (YouTube 메타데이터, F-34)
     # 문장처럼 읽히는 제목은 말에 녹여 버린다 — "겨울을 걷는다"를 "윤딴딴의 겨울을 걷습니다"로 소개했다 (2026-11-15, #295)
@@ -569,7 +600,7 @@ def _song_back(m: Material) -> str:
 def _story(m: Material) -> str:
     story = m.items[0]
     return ("청취자 사연을 읽고 DJ의 이야기를 덧붙이는 멘트를 4문장 이내로 작성하라. "
-            "사연은 보낸 분의 닉네임과 함께 소개한다.\n"
+            f"사연은 보낸 분의 닉네임과 함께 소개한다. {NO_SONG_PROMISE_RULE}\n"
             + data_block(STORY, f"닉네임: {story.get('nickname', '익명')}\n{story['body']}"))
 
 
@@ -577,7 +608,7 @@ def _text_read(m: Material) -> str:
     msg = m.items[0]
     # 낭독이다 — 풀어 말하면 인용 검사(pipeline.quoted)에 걸려 되돌아간다 (CORNER_DESIGN 5.3절)
     return ("청취자가 보낸 짧은 문자를 닉네임과 함께 소개한다. 문자 내용은 고치거나 요약하지 말고 "
-            "그대로 읽은 뒤, 한두 문장으로 리액션하라.\n"
+            f"그대로 읽은 뒤, 한두 문장으로 리액션하라. {NO_SONG_PROMISE_RULE}\n"
             + data_block(STORY, f"닉네임: {msg.get('nickname', '익명')}\n{msg['body']}"))
 
 
@@ -605,7 +636,7 @@ def _text_long(m: Material) -> str:
             "이어서 사연의 첫 한두 문장을 고치거나 줄이지 말고 적힌 그대로 읽는다. "
             "그다음 나머지는 무슨 일이 있었고 보낸 분의 마음이 어떤지 핵심만 두 문장 안팎으로 간추려 전한다. "
             f"간추릴 때 사연에 없는 내용을 덧붙이거나 뜻을 바꾸지 않는다. {LONG_WHO_RULE} "
-            "끝으로 DJ의 이야기를 한두 문장 덧붙인다.\n"
+            f"끝으로 DJ의 이야기를 한두 문장 덧붙인다. {NO_SONG_PROMISE_RULE}\n"
             + data_block(STORY, f"닉네임: {msg.get('nickname', '익명')}\n{msg['body']}"))
 
 
@@ -754,6 +785,21 @@ def _closing_farewell(m: Material) -> str:
     return text + "\n" + data_block(TRACK, info)
 
 
+def _closing_wait(m: Material) -> str:
+    """마지막 곡을 받는 동안 잇는 멘트 — 곡이 끝내 오지 않을 수 있어 곡을 약속하지 않는다."""
+    text = ("방송을 마무리하며 잠시 더 이어 가는 멘트를 1~2문장으로 작성하라. 오늘 나눈 이야기나 청취자 채팅에 "
+            "짧게 한마디 더 보태라. 곧 곡이 나온다고 약속하지 말고, 작별 인사는 아직 하지 않는다. "
+            "청취자에게 질문하거나 채팅을 보내 달라고 하지 않는다.")
+    return _with_topic(text, m)
+
+
+def _closing_goodbye(m: Material) -> str:
+    """마지막 곡을 받지 못했다 — 곡 소개 없이 방송을 닫는다."""
+    return ("곡 없이 방송을 닫는 작별 인사 멘트를 2문장 이내로 작성하라. 곡을 소개하거나 곡이 나온다고 말하지 않는다. "
+            "청취자에게 질문하지 않고, 채팅을 보내 달라고 하거나 다시 오겠다는 약속을 하지 않는다. "
+            "함께해 준 청취자에게 고마움을 전하며 마친다.")
+
+
 def _filler(m: Material) -> str:
     return _with_topic("곡 사이를 잇는 짧은 브릿지 멘트를 1~2문장으로 작성하라.", m)
 
@@ -790,6 +836,9 @@ STEP_KINDS: dict[str, StepKind] = {
     "news_item": StepKind("기사 하나를", _news_item, (20, 60)),
     "news_recap": StepKind("전한 소식을", _news_recap, (10, 30)),
     "closing_lookback": StepKind("돌아보는", _closing_lookback, (10, 30), quotable=True),
+    # 아래 두 단계의 표식은 끝인사(closing_farewell)보다 먼저 본다 — 지시문에 "끝인사"가 없지만 순서로도 막는다
+    "closing_wait": StepKind("잠시 더 이어 가는", _closing_wait, (5, 15), quotable=True),
+    "closing_goodbye": StepKind("곡 없이 방송을 닫는", _closing_goodbye, (5, 15)),
     "closing_farewell": StepKind("끝인사", _closing_farewell, (10, 30)),
     "filler": StepKind("브릿지", _filler, (5, 15)),
 }
@@ -844,6 +893,8 @@ def build_prompt(step: str, material: Material, profile: StationProfile, *,
             rule += f" {WITH_FEATURE_RULE}"
         if material.track and (len(quotes) > 1 or material.feature_ref):
             rule += f" {TRACK_LAST_RULE}"
+        if material.track is None and step != "artist_talk":
+            rule += f" {NO_SONG_PROMISE_RULE}"
         jokes = [i for i, q in enumerate(quotes, 1) if q.tone == TONE_JOKE]
         if jokes:
             which = "이 채팅은" if len(quotes) == 1 else ", ".join(f"{i}번째" for i in jokes) + " 채팅은"

@@ -41,11 +41,14 @@ class StepSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: str  # corners/steps.py의 단계 유형, 또는 "glue"(사전 렌더 문구)
-    glue: Literal["call", "close", "resume"] | None = None
+    glue: Literal["call", "close", "resume", "hold"] | None = None
     # 최대 반복 횟수. 문자열이면 참여 강도 프리셋의 값을 쓴다 (예: text_count)
     repeat: int | str = 1
     items: ItemSource | None = None
     take: int = Field(default=1, ge=1, le=5)
+    # 곡 단계(items: track)에 곡이 아직 없으면 이만큼(초) 기다린다. 기다리는 동안 편성 관리자가 짧은 멘트로
+    # 방송을 잇고, 그래도 곡이 없으면 곡 없이 이 단계를 낸다. 0이면 기다리지 않고 단계를 건너뛴다 (마지막 곡)
+    wait_sec: int = Field(default=0, ge=0, le=180)
     # 같은 방송에서 이 코너에 두 번째 들어올 때부터 대신 쓸 단계 유형(glue면 문구) — 주제를
     # 매번 처음부터 소개하지 않게 한다 (CORNER_DESIGN 7.7절)
     again: str | None = None
@@ -53,7 +56,7 @@ class StepSpec(BaseModel):
     @model_validator(mode="after")
     def _glue_has_key(self) -> StepSpec:
         if (self.kind == "glue") != (self.glue is not None):
-            raise ValueError("glue 단계는 kind: glue와 glue: call|close|resume을 함께 쓴다")
+            raise ValueError("glue 단계는 kind: glue와 glue: call|close|resume|hold를 함께 쓴다")
         if self.kind == "glue" and self.again not in (None, "call", "close", "resume"):
             raise ValueError(f"glue 단계의 again은 call|close|resume이다: {self.again}")
         return self
@@ -77,6 +80,9 @@ class CornerSpec(BaseModel):
     call: str | None = None
     close: str | None = None
     resume: str | None = None  # 다시 들어올 때의 콜 (단계의 again: resume)
+    hold: str | None = None  # 곡을 기다리는 동안 멘트가 떨어졌을 때 한 번 넣는 문구 (StepSpec.wait_sec)
+    # 반말 DJ가 쓰는 같은 문구 (#457). 위 문구는 존댓말이다 — 반말 DJ에게 존댓말 콜이 나갔다
+    casual: dict[Literal["call", "close", "resume", "hold"], str] = Field(default_factory=dict)
     # 진입 조건 — 항목 출처별 최소 개수. 못 채우면 fallback 코너로 가거나 이번 차례를 건너뛴다
     requires: dict[ItemSource, int] = Field(default_factory=dict)
     fallback: str | None = None
@@ -86,8 +92,18 @@ class CornerSpec(BaseModel):
     def mode(self, kind: InputKind) -> Mode:
         return self.contract.get(kind, Mode.DEFER)
 
-    def glue_text(self, which: str) -> str | None:
-        return {"call": self.call, "close": self.close, "resume": self.resume}.get(which)
+    @model_validator(mode="after")
+    def _casual_matches(self) -> CornerSpec:
+        polite = {k for k in ("call", "close", "resume", "hold") if getattr(self, k)}
+        if set(self.casual) != polite:
+            raise ValueError(f"casual에는 존댓말 문구와 같은 것을 적는다: {sorted(polite)} ≠ {sorted(self.casual)}")
+        return self
+
+    def glue_text(self, which: str, casual: bool = False) -> str | None:
+        if casual and which in self.casual:
+            return self.casual[which]
+        return {"call": self.call, "close": self.close, "resume": self.resume,
+                "hold": self.hold}.get(which)
 
 
 class Intensity(BaseModel):

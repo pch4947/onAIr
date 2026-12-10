@@ -92,6 +92,9 @@ async def resolve_pick(state, event: TrackSuggest) -> str:
                 if not await _wait_unlocked(state.music.lock):
                     reason = 'busy'
                     break
+                # 검색하고 기다리는 사이에 청취자가 같은 곡을 신청했을 수 있다
+                if 'yt:' + hit.video_id in await _known_refs(redis, prefix):
+                    continue
                 try:
                     await state.music.enqueue(hit.video_id, DJ_OWNER, f'{event.suggest_id}:{index}', DJ_SOURCE,
                                               extra={'suggest_id': event.suggest_id, 'candidate': index})

@@ -85,16 +85,35 @@ def _flag(value) -> bool:
     return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _names(value) -> tuple[str, ...]:
+    """'wiki+tavily'처럼 +로 이은 이름들. 0이면 빈 묶음 — --set 값은 쉼표를 다른 설정의 구분자로 쓴다."""
+    text = str(value).strip()
+    if text.lower() in ("", "0", "false", "no", "off"):
+        return ()
+    return tuple(name.strip() for name in text.split("+") if name.strip())
+
+
 def _bank_dir(value) -> Path | None:
-    return ENGINE_ROOT / "config" / "talk_bank" if _flag(value) else None
+    """1이면 운영 데이터셋, 0이면 끔, 그 밖의 값은 엔진 폴더 기준 데이터셋 폴더 (다른 데이터셋과 견줄 때, #421)."""
+    text = str(value).strip()
+    if _flag(text):
+        return ENGINE_ROOT / "config" / "talk_bank"
+    if text.lower() in ("", "0", "false", "no", "off"):
+        return None
+    path = ENGINE_ROOT / text
+    if not (path / "items").is_dir():
+        raise ValueError(f"engine.talk_bank_dir: {path}에 items 폴더가 없다")
+    return path
 
 
 # 이야깃거리 데이터셋은 기본으로 끈다 — 켜고 견줄 때: --variant bank:engine.talk_bank_dir=1,engine.embedder=gemini (#332).
+# 다른 데이터셋 폴더는 engine.talk_bank_dir=var/bank-breadth/talk_bank 처럼 엔진 폴더 기준 경로로 준다.
 # 방송별 사용 기록(topic_usage)은 열지 않는다: 회차끼리 영향을 주면 견줄 수 없다
 ENGINE_KEYS = {"target_buffer_sec": float, "max_concurrent_generations": int, "contract_version": int,
                "emit_song_picks": _flag,  # DJ 선곡을 끈 기준선: --set engine.emit_song_picks=0 (#295)
                "talk_bank_dir": _bank_dir, "embedder": str,
-               "talk_gist": int}  # 견줄 때: --variant gist:engine.talk_gist=1
+               "talk_gist": int,  # 견줄 때: --variant gist:engine.talk_gist=1
+               "topic_facts": _names}  # 특수한 주제의 사실 (#451): --set engine.topic_facts=wiki+tavily, 끄기는 0
 STATION_KEYS = ("intensity",)
 # 회차의 루프 지연 P95가 이보다 크면 동시 실행이 타이밍 지표를 틀었다고 본다 [초기값] —
 # 2026-11-10 실측(flood, 더미 LLM): 30분 방송 동시 60회의 180~200ms에서는 세그먼트 생성 P95가 그대로였고
@@ -200,6 +219,7 @@ def _settings(args: argparse.Namespace, run_dir: Path) -> EngineSettings:
         # 가짜 백엔드는 선곡 제안도 받는다 — 플레이리스트가 있으면 엔진이 다음 곡을 늘 들고 있어 제안하지 않는다
         emit_song_picks=True,
         talk_bank_cache=ENGINE_ROOT / "var" / "talk_bank.sqlite",  # 회차끼리 벡터 캐시를 나눠 쓴다
+        topic_facts_contact="https://onair-radio.live",  # 위키백과 User-Agent 연락처 — station.example.yaml과 같다
     )
     apply_llm_args(settings, args)
     return settings

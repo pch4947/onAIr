@@ -11,6 +11,7 @@ from onair_engine.domain import (
     SegmentSubmission,
     StationConfig,
     StationProfile,
+    segment_payload,
 )
 from onair_engine.engine import EngineSettings, StationEngine
 from onair_engine.pipeline.llm import detect_step
@@ -273,6 +274,16 @@ def test_glue_prerender_covers_format_corners(tmp_path):
     ref, ms = engine.glue.get("topic_talk", "call")
     assert ref.startswith("st_test/glue/") and ms > 0
     assert engine.glue.get("opening", "call") is None  # 문구가 없는 코너
+
+
+def test_glue_segment_carries_its_phrase_as_caption(tmp_path):
+    # 고정 문구에도 대본을 실어야 청취 화면에 자막이 뜬다 (#457)
+    engine, transport = _engine(tmp_path)
+    asyncio.run(engine.run(max_segments=8))
+    glue = [s for s in transport.segments if s.kind == SegmentKind.GLUE]
+    assert glue, "오늘의 이야기 콜이 나간다"
+    assert all(s.text and s.text in engine.glue.texts().values() for s in glue)
+    assert segment_payload(glue[0])["text"] == glue[0].text
 
 
 def test_serve_mode_skips_music_without_backend_track(tmp_path):

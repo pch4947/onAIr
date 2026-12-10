@@ -10,6 +10,9 @@
 갈래를 빈손으로 짜지 않는다 (#332, CORNER_DESIGN 5.9절). 미리 만들어 둔 이야깃거리 데이터셋에서 주제와 가까운
 것을 찾아(inputs/talk_bank.py) 참고 자료로 넣고, 다른 방송이 이미 쓴 갈래는 규칙으로 뺀다
 (inputs/topic_usage.py). 둘 다 없거나 실패하면 예전처럼 LLM만으로 짠다.
+
+주제가 작품·인물·사건을 가리키면 출처(위키백과·Tavily)에서 모은 사실도 넣는다 (#451, inputs/topic_facts.py).
+그때는 "확인할 수 없는 사실은 넣지 않는다" 대신 "확인된 사실에 있는 것만 쓴다"를 건다.
 """
 from __future__ import annotations
 
@@ -23,7 +26,15 @@ from dataclasses import dataclass, replace
 from ..domain import Prompt
 from ..pipeline.embed import EmbedError
 from ..pipeline.llm import LlmError
-from ..prompt_data import AIRED_ELSEWHERE, COVERED_ANGLES, DATA_RULES, TALK_BANK, TOPIC, data_block
+from ..prompt_data import (
+    AIRED_ELSEWHERE,
+    COVERED_ANGLES,
+    DATA_RULES,
+    TALK_BANK,
+    TOPIC,
+    TOPIC_FACTS,
+    data_block,
+)
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +51,9 @@ MAX_REFERENCES = 12
 # 1,189건에 24초). 그때는 이번 방송만 검색 없이 가고 캐시는 뒤에서 마저 채운다. 운영(--serve)은 엔진을 띄울 때
 # 미리 채운다 (main.py). 손으로 채우기: onair-bank index [예시]
 SEARCH_WAIT_SEC = 20.0
+# 특수한 주제의 사실을 기다리는 상한 — LLM 두 번(대상 찾기, 사실 고르기)과 출처 요청이 든다 (#451).
+# 넘으면 사실 없이 짠다. 계획은 방송 시작과 함께 뒤에서 돌고, 첫 주제 토크는 오프닝과 첫 곡 뒤에 온다 [예시]
+FACTS_WAIT_SEC = 45.0
 # 데이터셋과 사용 기록은 갈래 계획을 돕는 것이다 — 이것들이 실패해도 계획은 예전처럼 LLM만으로 선다.
 # 임베딩 장애만이 아니라 sqlite 파일(벡터 캐시, 사용 기록)이 잠기거나 깨진 것도 여기서 받는다:
 # 계획은 뒤에서 도는 작업이라, 새어 나간 예외는 아무도 받지 않고 방송 내내 갈래가 없게 된다
@@ -58,6 +72,7 @@ class Angle:
     source: str | None = None  # 참고한 데이터셋 이야깃거리의 id — 새로 짠 갈래는 None
     gist: str = ""  # 이 갈래에서 DJ가 하려는 말 한 문장 — 없으면 말할 거리만 있다
     level: int = 0  # 설정 talk_gist — 대본 프롬프트(corners/steps.py)가 이 값을 보고 지시를 붙인다
+    sourced: bool = False  # 말할 거리에 출처로 확인한 사실이 들어 있다 (#451) — 대본이 사실을 빼지 않게 한다
 
     def text(self) -> str:
         head = [self.title] + ([f"하려는 말: {self.gist}"] if self.gist else [])
@@ -89,28 +104,49 @@ OPINION_RULE = "- DJ의 취향이나 의견(어느 쪽을 좋아한다, 이렇�
 # 고른 사람의 말: "이 상황에선 해결책보다 공감에 더 초점을 두는 편이 맞음" (면접을 망친 날, 버그가 안 잡히는 밤)
 EMPATHY_RULE = ("- 주제가 힘든 일을 털어놓거나 위로·공감을 바라는 것이면, 위의 규칙과 달리 gist를 해결책이나 조언이 아니라 "
                 "그 마음을 알아주는 말로 쓴다. 말할 거리도 무엇을 하라는 방법보다 그런 때 흔히 드는 마음과 겪는 일로 쓴다.")
+# 확인된 사실이 있을 때 FACT_RULE 대신 건다 (#451, T-031). 갈래 앞·뒤 절반에 하나씩 — 주제 토크는 갈래 하나를
+# 두 번에 나눠 쓰므로, 한쪽에 몰리면 사실 없는 멘트가 나온다 (사람이 가장 별로로 고른 멘트 9/11이 사실 없는 것).
+# 문서 말투 — "2026년 6월 기준" 같은 말이 대본까지 그대로 나왔다 (T-031 2단계, 5회)
+SOURCED_FACT_RULES = [
+    ("- 작품·인물·사건에 대한 사실(이름, 설정, 장면, 일화, 날짜, 수치, 기록)은 아래 확인된 사실에 있는 것만 쓴다. "
+     "거기 없는 사실은 넣지 않는다."),
+    "- 갈래마다 말할 거리의 앞쪽 절반과 뒤쪽 절반에 각각 확인된 사실을 하나 이상 넣는다.",
+    ("- 사실은 말하듯이 풀어 쓴다. '~ 기준', '~에 따르면' 같은 문서 말투와 긴 숫자 나열은 쓰지 않는다. "
+     "결말이나 반전 같은 스포일러는 쓰지 않는다."),
+    "- 말할 거리의 숫자와 영문 이름·약어는 소리 내어 읽는 대로 한글로 쓴다.",
+]
+# "손흥민 경기 보셨나요"에 함부르크 시절을, "한국시리즈 보셨나요?"에 1995년 시리즈를 말했다 — 사람이 "가장 최근
+# 경기에 초점을 둬야" 라고 짚었다 (T-031 결과 5)
+RECENT_FACT_RULE = ("- 주제는 이 대상의 가장 최근 일(경기, 대회, 공연, 컴백 같은 것)을 묻는다. 첫 갈래는 확인된 사실 가운데 "
+                    "가장 최근 일로 짜고, 지난 일은 그 일과 이어질 때만 쓴다.")
 
 
 def build_prompt(topic: str, count: int, forbidden: list[str] | None = None, *,
                  references: list | None = None, avoid: list[str] | None = None,
-                 taken: list[str] | None = None, gist_level: int = 0) -> Prompt:
+                 taken: list[str] | None = None, gist_level: int = 0, facts: list[str] | None = None,
+                 recent: bool = False) -> Prompt:
     """references는 찾아 둔 이야깃거리(BankItem), avoid는 다른 방송에서 다룬 갈래의 제목,
-    taken은 이 방송에 이미 짜 둔 갈래의 제목(빠진 만큼 다시 짤 때). gist_level이 0이면 하려는 말을 붙이지 않는다."""
+    taken은 이 방송에 이미 짜 둔 갈래의 제목(빠진 만큼 다시 짤 때). gist_level이 0이면 하려는 말을 붙이지 않는다.
+    facts는 출처에서 모은 사실 문장(inputs/topic_facts.py) — 있으면 그 안의 사실만 쓰게 한다.
+    recent는 주제가 대상의 가장 최근 일을 묻는지 — 사실이 있을 때만 쓴다."""
     lines = [
         f"{MARKER}: 아래 주제를 서로 겹치지 않는 이야기 갈래 {count}개로 펼친다.",
         "- 갈래마다 짧은 제목 하나와 DJ가 말할 거리 4~6개를 붙인다.",
         "- 말할 거리는 순서대로 이어지게 쓴다. 앞의 것으로 이야기를 꺼내고, 가운데에서 풀어 가고, 마지막 것으로 마무리한다.",
     ]
+    fact_rules = [*SOURCED_FACT_RULES, *([RECENT_FACT_RULE] if recent else [])] if facts else [FACT_RULE]
     if gist_level:
-        lines += [*GIST_RULES, FACT_RULE, NO_EXPERIENCE_RULE, OPINION_RULE]
+        lines += [*GIST_RULES, *fact_rules, NO_EXPERIENCE_RULE, OPINION_RULE]
         if gist_level >= 2:
             lines.append(EMPATHY_RULE)
     else:
         lines += ["- 말할 거리는 떠오르는 장면, 흔히 겪는 일, 둘 중 하나 고르기처럼 구체적으로 쓴다. 질문 문장으로 쓰지 않는다.",
-                  FACT_RULE, NO_EXPERIENCE_RULE]
+                  *fact_rules, NO_EXPERIENCE_RULE]
     if forbidden:  # persona의 금지 항목 — 대본 생성과 같은 기준을 갈래에도 건다
         lines.append("- 다음은 넣지 않는다: " + "; ".join(forbidden))
     blocks = [data_block(TOPIC, topic)]
+    if facts:
+        blocks.append(data_block(TOPIC_FACTS, "\n".join(f"- {f}" for f in facts)))
     if references:
         # 번호로 출처를 받는다 — 긴 id는 LLM이 틀리게 옮긴다
         lines += [
@@ -189,8 +225,10 @@ class TopicPlan:
 
     def __init__(self, llm, topic: str, *, count: int, violates, forbidden: list[str] | None = None,
                  telemetry=None, max_tokens: int = 4000, bank=None, usage=None, station_id: str = "",
-                 broadcast_id: str | None = None, fmt: str = "talk", persona: str = "", gist_level: int = 0):
+                 broadcast_id: str | None = None, fmt: str = "talk", persona: str = "", gist_level: int = 0,
+                 facts=None):
         """bank는 이야깃거리 데이터셋(TalkBank), usage는 방송별 사용 기록(TopicUsage) — 없으면 쓰지 않는다.
+        facts는 특수한 주제의 사실 출처(TopicFacts, #451) — 없으면 쓰지 않는다.
 
         broadcast_id는 이 방송의 id — 사용 기록에서 "다른 방송"을 가린다. 스테이션 id는 고정 채널이라 방송이
         바뀌어도 같으므로 엔진이 방송마다 새로 만들어 준다. 없으면 station_id를 쓴다.
@@ -210,6 +248,9 @@ class TopicPlan:
         self._fmt = fmt
         self._persona = persona
         self.gist_level = gist_level  # 설정 talk_gist — 0이면 하려는 말을 붙이지 않는다
+        self._facts_source = facts
+        self.facts: list[str] = []  # 이 방송의 갈래에 넣은 사실 문장 — 다시 짤 때도 같은 것을 준다
+        self.recent = False  # 주제가 대상의 가장 최근 일을 묻는가 (사실 모으기가 정한다)
         self._vectors: dict = {}  # 갈래 제목 → 벡터 (usage.screen이 만든 것). 꺼낼 때 기록에 함께 남긴다
         self._angles: list[Angle] = []
         self.used: list[Angle] = []  # 꺼낸 순서대로 — 다음 갈래 프롬프트에 "이미 다룬 갈래"로 넣는다
@@ -218,13 +259,12 @@ class TopicPlan:
 
     async def run(self) -> None:
         """갈래를 만든다. 방송 시작과 함께 백그라운드로 돈다 — 첫 주제 토크 전에 끝나지 않으면 그 진입은 갈래 없이 간다."""
-        references = await self._references()
+        references, self.facts = await asyncio.gather(self._references(), self._gather_facts())
         avoid = await self._aired_elsewhere()
         try:
             prompt = build_prompt(self._topic, self._count, self._forbidden, references=references, avoid=avoid,
-                                  gist_level=self.gist_level)
-            text = await self._llm.complete(prompt, max_tokens=self.max_tokens)
-            angles = parse_angles(text, [item.id for item in references])
+                                  gist_level=self.gist_level, facts=self.facts, recent=self.recent)
+            angles = await self._ask(prompt, [item.id for item in references])
         except (LlmError, ValueError, OSError) as exc:  # 제공자 장애·해석 실패
             if references:  # 찾아 둔 이야깃거리를 다듬지 않고 그대로 쓴다
                 log.warning("이야기 갈래 계획 실패, 찾아 둔 이야깃거리를 그대로 쓴다: %s", exc)
@@ -235,7 +275,8 @@ class TopicPlan:
                 angles, method = [], "failed"
         else:
             method = "llm"
-        angles = [replace(a, level=self.gist_level) for a in angles]
+        sourced = bool(self.facts) and method == "llm"  # 데이터셋을 그대로 쓴 갈래에는 사실이 없다
+        angles = [replace(a, level=self.gist_level, sourced=sourced) for a in angles]
         kept = [a for a in angles if self._violates(a.text()) is None]
         dropped = len(angles) - len(kept)
         reused: list[Angle] = []
@@ -255,6 +296,15 @@ class TopicPlan:
         if self._telemetry is not None:
             self._telemetry.log_topic_plan(kept, method, dropped=dropped, reused=[a.title for a in reused])
 
+    async def _ask(self, prompt, sources: list[str]) -> list[Angle]:
+        """갈래 계획을 받는다. 답이 JSON으로 읽히지 않으면 한 번 더 묻는다 — 갈래 없이 가면 방송 내내 주제 한 줄로
+        말한다. 2026-12-09 방송 37개 중 2개가 JSON이 깨져 그렇게 갔다 (T-031)."""
+        try:
+            return parse_angles(await self._llm.complete(prompt, max_tokens=self.max_tokens), sources)
+        except ValueError as exc:
+            log.warning("이야기 갈래 계획을 읽지 못해 한 번 더 묻는다: %s", exc)
+            return parse_angles(await self._llm.complete(prompt, max_tokens=self.max_tokens), sources)
+
     async def _refill(self, need: int, kept: list[Angle], avoid: list[str]) -> tuple[list[Angle], list[Angle]]:
         """다른 방송과 겹쳐 빠진 만큼 한 번 더 짠다 — (새 갈래, 이번에도 겹쳐 뺀 갈래).
 
@@ -265,9 +315,10 @@ class TopicPlan:
             return [], []
         try:
             prompt = build_prompt(self._topic, need, self._forbidden, avoid=list(dict.fromkeys(avoid)),
-                                  taken=[a.title for a in kept], gist_level=self.gist_level)
+                                  taken=[a.title for a in kept], gist_level=self.gist_level, facts=self.facts,
+                                  recent=self.recent)
             angles = parse_angles(await self._llm.complete(prompt, max_tokens=self.max_tokens))
-            angles = [replace(a, level=self.gist_level) for a in angles]
+            angles = [replace(a, level=self.gist_level, sourced=bool(self.facts)) for a in angles]
         except (LlmError, ValueError, OSError) as exc:
             log.warning("빠진 갈래를 다시 짜지 못했다: %s", exc)
             return [], []
@@ -280,6 +331,23 @@ class TopicPlan:
             return angles, []
         self._vectors.update(screened.vectors)
         return screened.kept, screened.reused
+
+    async def _gather_facts(self) -> list[str]:
+        """특수한 주제의 사실 (#451). 일상 주제면 빈 목록, 실패하거나 늦으면 사실 없이 간다 — 방송은 멈추지 않는다."""
+        if self._facts_source is None:
+            return []
+        try:
+            result = await asyncio.wait_for(self._facts_source.gather(self._llm, self._topic, self._violates),
+                                            FACTS_WAIT_SEC)
+        except (LlmError, ValueError, OSError, TimeoutError) as exc:
+            log.warning("특수한 주제의 사실을 모으지 못했다, 사실 없이 갈래를 짠다: %r", exc)
+            if self._telemetry is not None:
+                self._telemetry.log_topic_facts(self._topic, None, error=repr(exc)[:200])
+            return []
+        if self._telemetry is not None:
+            self._telemetry.log_topic_facts(self._topic, result)
+        self.recent = result.recent and bool(result.facts)
+        return [f.text for f in result.facts]
 
     async def _aired_elsewhere(self) -> list[str]:
         """주제와 가까운, 다른 방송에서 다룬 갈래의 제목. 기록을 읽지 못하면 없이 간다."""

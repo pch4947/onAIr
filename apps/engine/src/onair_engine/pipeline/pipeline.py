@@ -32,7 +32,7 @@ from ..domain import (
 from ..prompt_data import RECENT, WORN, data_block
 from ..telemetry import Telemetry
 from .llm import REJECT, VOCAL_TAGS, DummyLlmClient, LlmClient, LlmError, strip_vocal
-from .repeats import WornPhrases
+from .repeats import WornPhrases, has_phrase
 from .safety import SafetyChecker, Subjective, split_sentences
 from .tts import TtsClient, TtsQuotaError, trim_trailing_silence
 
@@ -90,6 +90,9 @@ VOCAL_TAG_NAMES = re.compile("<(" + "|".join(VOCAL_TAGS) + ")>")  # 기록에 �
 # 웃음 사이의 간격 [임시값] — 대본은 농담을 받는 멘트 30개 중 29개에 웃음을 넣었다(2026-11-22, var/vocal_check.py).
 # 농담마다 웃으면 틀이 된다. 이 시간 안에 한 번 웃었으면 다음 태그는 소리로 내지 않는다
 VOCAL_GAP_SEC = 120.0
+# 입버릇 없이 이만큼의 멘트가 지나면 다음 멘트에 입버릇을 쓸 차례라고 알린다 [임시값] (#454).
+# "어울릴 때만 가끔 쓴다"고만 하면 LLM은 거의 쓰지 않았다 — 평가 시나리오 멘트 153개 중 5개(3%)
+SIGNATURE_GAP = 5
 # 인용 검사 — 채팅 글자 bigram 중 이만큼이 대본에 있으면 인용한 것으로 본다 [예시].
 # LLM은 "컵라면이요"를 "컵라면이라고"처럼 어미를 바꿔 인용하므로 문자열 그대로는 비교하지 않는다
 QUOTE_MATCH = 0.5
@@ -199,6 +202,7 @@ class GenerationPipeline:
         # 예전에는 합성이 끝나야 맥락에 들어가서, 동시에 만든 멘트의 절반이 앞 멘트를 모르고 썼다 (#262)
         self._script_lock = asyncio.Lock()
         self._persona_no = 0  # 페르소나를 바꾼 횟수 — 바꾸기 전에 쓰기 시작한 대본을 맥락에 넣지 않는다
+        self._since_signature = 0  # 입버릇 없이 지나간 멘트 수 (#454)
 
     def switch_persona(self, profile: StationProfile, tts: TtsClient) -> None:
         """이 뒤로 쓰는 대본과 합성이 새 페르소나의 것이다 (#261).
@@ -209,6 +213,7 @@ class GenerationPipeline:
         self.tts = tts
         self._recent.clear()
         self._worn.clear()
+        self._since_signature = 0
         self._persona_no += 1
 
     def cut_block(self, block: BlockScript, kept: int) -> None:
@@ -283,6 +288,8 @@ class GenerationPipeline:
         persona_no = self._persona_no
         prompt = self._with_context(
             build_prompt(job.step, job.material, self.profile, plain=job.plain), plain=job.plain)
+        if note := self._signature_note(job):
+            prompt = Prompt(system=prompt.system + note, user=prompt.user)
 
         # [2] LLM 호출
         try:
@@ -352,7 +359,9 @@ class GenerationPipeline:
             self._recent.extend(said)
             if not job.plain:  # 뉴스는 "~에 따르면"처럼 되풀이해야 하는 말이 있다 — 세지 않는다
                 for text in said:
-                    self._worn.add(text, prompt.user)
+                    self._worn.add(text, prompt.user, own=self.profile.signature_phrases)
+                    used = has_phrase(text, self.profile.signature_phrases)
+                    self._since_signature = 0 if used else self._since_signature + 1
         if job.block is not None:
             job.block.resolve(clean)
         return script, refs
@@ -562,6 +571,22 @@ class GenerationPipeline:
                     f"{data_block(RECENT, recent)}{worn}"),
             user=prompt.user,
         )
+
+    def _signature_note(self, job: GenerationJob) -> str:
+        """입버릇 없이 SIGNATURE_GAP 멘트가 지났으면 이번 멘트에 하나 쓰라고 알린다 (#454).
+
+        낭독(그대로 읽을 글이 있는 멘트)과 주관 금지 코너에는 알리지 않는다 — 입버릇을 넣을 자리가 아니다.
+        채팅·사연·신청곡을 받는 멘트에도 알리지 않는다. 청취자의 말에 답하는 자리라 입버릇이 엉뚱하게 끼어든다 —
+        메뚜기 시절 이야기를 한 채팅을 읽고 "무야호"라고 했다 (T-033). 차례는 지나가지 않고 DJ 혼자 말하는 다음 멘트로 넘어간다.
+        """
+        phrases = self.profile.signature_phrases
+        m = job.material
+        if (not phrases or job.plain or m.must_read is not None or m.quotes or m.mood or m.feature_ref
+                or self._since_signature < SIGNATURE_GAP):
+            return ""
+        where = "이번 대본의 문단 가운데 한 곳에" if job.block is not None else "이번 멘트에"
+        return (f"\n\n한동안 입버릇을 쓰지 않았다. {where} 입버릇({', '.join(phrases)}) 가운데 하나를 한 번 쓴다. "
+                "앞 문장과 뜻이 이어지는 자리에 넣는다. 멘트의 마지막 문장에는 넣지 않는다.")
 
     def _worn_note(self) -> str:
         """방송에서 여러 번 쓴 구절을 알려 준다 — 직전 멘트 창에 없어도 되풀이하지 않게."""

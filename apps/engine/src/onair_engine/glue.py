@@ -3,6 +3,7 @@
 코너 콜·코너 마무리처럼 매번 같은 문구는 방송 시작 시 한 번 합성해 두고 재사용한다.
 지연이 0이라 코너에 들어가자마자 내보내 버퍼 공백을 메운다.
 문구는 형식 설정(config/formats)의 call/close 템플릿에 DJ 이름과 코너 이름을 채운 것이다.
+DJ 말투가 반말이면 반말 템플릿(casual)을 쓰고, 보낼 때 문구를 대본(text)으로 실어 자막이 뜨게 한다 (#457).
 persona 말투로 LLM이 한 번 다듬는 것은 이후 과제다 — 지금은 방송 시작 지연을 늘리지 않는다.
 """
 from __future__ import annotations
@@ -11,6 +12,7 @@ import asyncio
 from pathlib import Path
 
 from .domain import SegmentKind, StationProfile, to_audio_ref
+from .eval.checks import expected_level
 from .format.spec import FormatSpec
 from .pipeline.safety import SafetyChecker
 from .pipeline.tts import TtsClient
@@ -32,14 +34,21 @@ class GlueBank:
         self._profile = profile
         self._fmt = fmt
         self._safety = safety
-        self._entries: dict[tuple[str, str], tuple[str, int]] = {}  # (코너, call|close|resume) -> (audio_ref, ms)
+        self._entries: dict[tuple[str, str], tuple[str, int]] = {}  # (코너, call|close|resume|hold) -> (audio_ref, ms)
+        self._texts: dict[tuple[str, str], str] = {}
+
+    @property
+    def casual(self) -> bool:
+        """DJ 말투가 반말이면 반말 문구를 쓴다 (#457). 말투에 '반말'이 없으면 존댓말이다."""
+        return expected_level(self._profile.tone) == "casual"
 
     def texts(self) -> dict[tuple[str, str], str]:
         """이 형식에서 쓸 문구 전부. 문구가 없는 코너는 접착 요소 없이 바로 단계로 들어간다."""
         out = {}
+        casual = self.casual
         for name, corner in self._fmt.corners.items():
-            for which in ("call", "close", "resume"):
-                template = corner.glue_text(which)
+            for which in ("call", "close", "resume", "hold"):
+                template = corner.glue_text(which, casual)
                 if template:
                     out[(name, which)] = template.format(title=corner.title,
                                                          dj=self._profile.dj_name)
@@ -66,6 +75,7 @@ class GlueBank:
             async with slots:
                 duration_ms = await self._tts.synthesize(text, path)
             self._entries[(corner, which)] = (to_audio_ref(self._root, path), duration_ms)
+            self._texts[(corner, which)] = text
 
         tasks = [asyncio.create_task(render(i, corner, which, text))
                  for i, ((corner, which), text) in enumerate(items)]
@@ -79,3 +89,7 @@ class GlueBank:
 
     def get(self, corner: str, which: str) -> tuple[str, int] | None:
         return self._entries.get((corner, which))
+
+    def text(self, corner: str, which: str) -> str | None:
+        """합성한 문구 — 청취 화면 자막으로 싣는다 (#457). 합성하지 않은 문구는 None."""
+        return self._texts.get((corner, which))

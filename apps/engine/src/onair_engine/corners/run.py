@@ -24,6 +24,9 @@ if TYPE_CHECKING:  # topic_plan → pipeline.llm → corners.steps 순환을 피
     from ..inputs.topic_plan import Angle
 
 
+AWAIT_TRACK = object()  # CornerRun.next_step — 곡 단계가 곡을 기다린다 (StepSpec.wait_sec)
+
+
 @dataclass
 class Thread:
     """화제 상태 — 코너 안에서 단계 사이에 넘긴다 (CORNER_DESIGN 5.1.1절).
@@ -230,9 +233,17 @@ class CornerRun:
         self._sources = sources
         self._intensity = intensity
         self._done_in_step = 0
+        # 곡 단계가 곡을 기다리기 시작한 시각 (StepSpec.wait_sec). stop_waiting이면 더 기다리지 않고 곡 없이 낸다
+        self.track_wait_since: float | None = None
+        self.stop_waiting = False
+        self.wait_talks = 0  # 곡을 기다리는 동안 낸 멘트 수
+        self.held = False  # 곡을 기다리는 동안 대기 문구(glue hold)를 냈다
 
     def next_step(self):
-        """다음 단계. None이면 코너 종료, PENDING이면 지금은 낼 수 없다(투표 결과 대기)."""
+        """다음 단계. None이면 코너 종료, PENDING이면 지금은 낼 수 없다(투표 결과 대기).
+
+        AWAIT_TRACK이면 곡 단계가 곡을 기다린다 — 편성 관리자가 멘트로 이을지 정한다.
+        """
         over_budget = self.spent_ms / 1000 >= self.spec.budget_sec[1]
         while self.step_index < len(self.spec.steps):
             step = self.spec.steps[self.step_index]
@@ -248,7 +259,15 @@ class CornerRun:
                 items = self._take(step)
                 if items is PENDING:  # 투표 결과를 기다린다 — 단계를 넘기지 않고 다음 차례에 다시 본다
                     return PENDING
-                if not items:
+                if not items and step.items == "track" and step.wait_sec:
+                    # 곡이 아직 오지 않았다 — 마지막 곡처럼 이 단계 뒤에 곡 차례가 없으면 건너뛸 수 없다.
+                    # 기다리는 동안은 편성 관리자가 멘트로 잇는다. 기다릴 만큼 기다렸으면 곡 없이 낸다
+                    now = time.time()
+                    if self.track_wait_since is None:
+                        self.track_wait_since = now
+                    if not self.stop_waiting and now - self.track_wait_since < step.wait_sec:
+                        return AWAIT_TRACK
+                elif not items:
                     self._advance()
                     continue
             self._done_in_step += 1
