@@ -2,8 +2,10 @@
 import asyncio
 import sqlite3
 import time
+from dataclasses import replace
 from pathlib import Path
 
+from onair_engine.corners.run import CornerRun, Thread
 from onair_engine.domain import (
     ListenerRequest,
     RequestState,
@@ -13,9 +15,11 @@ from onair_engine.domain import (
     wire_state,
 )
 from onair_engine.engine import EngineSettings, StationEngine
+from onair_engine.format.clock import ClockEntry
 from onair_engine.inputs.inbox import MessageInbox
 from onair_engine.inputs.router import normalize_kind
 from onair_engine.inputs.stories import MAX_STORIES, StoryPool
+from onair_engine.inputs.votes import PENDING
 from onair_engine.manager import EngineManager
 from onair_engine.pipeline.llm import DummyLlmClient, detect_step
 from onair_engine.telemetry import Telemetry
@@ -225,6 +229,66 @@ def test_message_missing_from_script_is_returned_once_then_rejected(tmp_path):
     states = _states(transport, one.request_id)
     assert states[-1] == "rejected" and states.count("generating") == 2
     assert not any(s.request_ref == one.request_id for s in transport.segments)
+
+
+def _reading(scheduler, entry: ClockEntry) -> CornerRun:
+    """문자 소개를 문자 낭독 단계에서 연다 — 코너 안내는 나갔다."""
+    run = CornerRun(entry, sources=scheduler.sources, intensity=scheduler.intensity, thread=Thread(topic="t"))
+    run.step_index = next(i for i, s in enumerate(run.spec.steps) if s.items == "message")
+    scheduler._run = run
+    return run
+
+
+def test_text_corner_waits_for_messages_until_the_song_intro_is_due(tmp_path):
+    """읽을 사연이 떨어져도 곡 소개를 만들 때까지는 문자 소개를 닫지 않는다 — 그 사이에 온 사연을 이어서 읽는다 (#463).
+
+    문자 소개는 앞 멘트를 만들어 두면서 진행해서, 청취자가 코너 안내를 들었을 때는 이미 닫혀 있었다. 그때 보낸
+    사연은 다음 문자 소개까지 기다렸다.
+    """
+    engine, _ = _engine(tmp_path, corners=["text_corner", "topic_talk"])
+    scheduler = engine.scheduler
+    scheduler.target_buffer_sec = 30
+    scheduler.clock.next(1e9)  # 오프닝
+    entry = scheduler.clock.next(1e9)
+    assert entry.corner.corner_type == "text_corner" and scheduler.clock.upcoming(1)[0].corner.corner_type == "music_intro"
+    full = replace(scheduler._snapshot(), generated_buffer_sec=25, inflight_generations=0, remaining_sec=600)
+    scheduler._plan_ctx = full
+    run = _reading(scheduler, entry)
+    assert run.next_step() is PENDING, "읽을 사연이 없어도 단계를 넘기지 않고 다음 차례에 다시 본다"
+    asyncio.run(engine.submit_request("message", "코너 안내 듣고 보내요", "u1"))
+    step = run.next_step()
+    assert step.step.kind == "text_read" and step.items[0]["body"] == "코너 안내 듣고 보내요"
+    assert run.next_step() is PENDING
+    scheduler._plan_ctx = replace(full, generated_buffer_sec=15)
+    assert run.next_step().step.glue == "close", "곡 소개를 만들 때가 됐다 — 문자 소개를 닫는다"
+
+
+def test_text_corner_does_not_wait_past_its_count_or_before_the_ending(tmp_path):
+    """읽는 건수(text_count)를 채웠거나, 엔딩이 가깝거나, 곡 앞에 다른 코너가 끼면 기다리지 않는다."""
+    engine, _ = _engine(tmp_path, corners=["text_corner", "topic_talk"])
+    scheduler = engine.scheduler
+    scheduler.target_buffer_sec = 30
+    scheduler.clock.next(1e9)
+    entry = scheduler.clock.next(1e9)
+    full = replace(scheduler._snapshot(), generated_buffer_sec=25, inflight_generations=0, remaining_sec=600)
+    scheduler._plan_ctx = full
+
+    run = _reading(scheduler, entry)
+    run._done_in_step = run._repeat(run.spec.steps[run.step_index])
+    assert run.next_step().step.glue == "close", "읽을 만큼 읽었다"
+
+    scheduler._plan_ctx = replace(full, remaining_sec=60)
+    assert _reading(scheduler, entry).next_step().step.glue == "close", "다음 차례가 엔딩이다"
+    # 엔딩으로 넘어갈 때가 가까우면 곡 차례가 남았어도 기다리지 않는다 — 기다리는 사이 클락이 엔딩으로 넘어가면
+    # 마지막 곡이 빠진다
+    scheduler._plan_ctx = replace(full, remaining_sec=scheduler.clock.closing_sec() + 20)
+    assert _reading(scheduler, entry).next_step().step.glue == "close", "엔딩이 가깝다"
+    scheduler._plan_ctx = replace(full, remaining_sec=scheduler.clock.closing_sec() + 40)
+    assert _reading(scheduler, entry).next_step() is PENDING
+
+    scheduler._plan_ctx = full
+    scheduler._forced = ClockEntry(scheduler.fmt.corner("topic_talk"))
+    assert _reading(scheduler, entry).next_step().step.glue == "close", "곡 앞에 이야기 코너가 낀다"
 
 
 def test_leftover_messages_expire_at_broadcast_end(tmp_path):

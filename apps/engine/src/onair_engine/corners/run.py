@@ -131,6 +131,8 @@ class MaterialSources:
         # 이야기 단계의 말할 거리 — 채팅 풀·다시 꺼낼 이야기·갈래를 아는 편성 관리자가 채운다. 없으면 이야기 단계는 건너뛴다.
         # PENDING이면 지금은 말할 거리가 없지만 단계를 닫지 않는다 (#460)
         self.talk_points: Callable[[CornerRun], dict | object | None] | None = None
+        # 문자 단계가 읽을 사연이 떨어졌을 때 단계를 닫지 않고 기다릴지 — 편성 관리자가 정한다 (#463)
+        self.holds_messages: Callable[[CornerRun], bool] | None = None
 
     def use_rss(self, rss: RssCollector) -> None:
         """방송 중에 형식이 바뀌어 뉴스 소재가 바뀐다 (#260). 이미 전한 기사 기록은 그대로 둔다."""
@@ -240,7 +242,7 @@ class CornerRun:
         self.held = False  # 곡을 기다리는 동안 대기 문구(glue hold)를 냈다
 
     def next_step(self):
-        """다음 단계. None이면 코너 종료, PENDING이면 지금은 낼 수 없다(투표 결과 대기).
+        """다음 단계. None이면 코너 종료, PENDING이면 지금은 낼 수 없다(투표 결과, 곡 소개 전 채팅·사연 대기).
 
         AWAIT_TRACK이면 곡 단계가 곡을 기다린다 — 편성 관리자가 멘트로 이을지 정한다.
         """
@@ -257,7 +259,7 @@ class CornerRun:
             items: list[dict] = []
             if step.items is not None:
                 items = self._take(step)
-                if items is PENDING:  # 투표 결과를 기다린다 — 단계를 넘기지 않고 다음 차례에 다시 본다
+                if items is PENDING:  # 투표 결과나 채팅·사연을 기다린다 — 단계를 넘기지 않고 다음 차례에 다시 본다
                     return PENDING
                 if not items and step.items == "track" and step.wait_sec:
                     # 곡이 아직 오지 않았다 — 마지막 곡처럼 이 단계 뒤에 곡 차례가 없으면 건너뛸 수 없다.
@@ -275,12 +277,16 @@ class CornerRun:
         return None
 
     def _take(self, step: StepSpec):
-        if step.items != "talk_point":
-            return self._sources.take(step.items, step.take, self.label)
-        point = self._sources.talk_points(self) if self._sources.talk_points else None
-        if point is PENDING:  # 할 말은 없지만 아직 닫지 않는다 — 곡 소개를 만들 때까지 채팅을 기다린다 (#460)
-            return PENDING
-        return [point] if point else []
+        if step.items == "talk_point":
+            point = self._sources.talk_points(self) if self._sources.talk_points else None
+            if point is PENDING:  # 할 말은 없지만 아직 닫지 않는다 — 곡 소개를 만들 때까지 채팅을 기다린다 (#460)
+                return PENDING
+            return [point] if point else []
+        items = self._sources.take(step.items, step.take, self.label)
+        if (not items and step.items == "message" and self._sources.holds_messages is not None
+                and self._sources.holds_messages(self)):
+            return PENDING  # 읽을 사연은 없지만 아직 닫지 않는다 — 곡 소개를 만들 때까지 사연을 기다린다 (#463)
+        return items
 
     def can_steer(self, limit: int) -> bool:
         """횟수 상한 미만이고, 바뀐 화제로 이야기할 단계와 그 시간이 남았다 (CORNER_DESIGN 5.2절)."""

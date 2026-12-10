@@ -85,7 +85,7 @@ _BACKEND_REPORT_TTL_SEC = 30.0
 _MAX_EMPTY_CORNERS = 20
 _NO_MATERIAL_SLEEP_SEC = 3.0
 _WAIT = object()  # _next_planned: 낼 수 있는 단계가 지금은 없다
-_PENDING = object()  # _next_planned: 지금 코너가 기다린다(투표 결과, 곡 소개 전 채팅) — 곧 다시 본다
+_PENDING = object()  # _next_planned: 지금 코너가 기다린다(투표 결과, 곡 소개 전 채팅·사연) — 곧 다시 본다
 _TRACK_WAIT = object()  # _next_planned: 곡 단계가 곡을 기다린다. 남은 멘트가 넉넉하다 — 곧 다시 본다
 # 마지막 곡을 기다리는 동안 (StepSpec.wait_sec). 남은 멘트가 이보다 적으면 한 멘트 더 잇는다 — 만드는 데 5~15초 걸린다
 _WAIT_TALK_BUFFER_SEC = 12.0
@@ -233,6 +233,7 @@ class Scheduler:
         self.timeline = OnAirTimeline()
         self.callbacks = CallbackStore()  # 방송에 나간 청취자 입력 — 다시 꺼내기·엔딩 돌아보기 소재
         sources.talk_points = self._talk_point
+        sources.holds_messages = self._holds_messages
         # 일반 방은 온 순서대로 고른다 (U12, 2026-12-01 결정 — 그 전에는 화제 관련성 우선이었고 같으면 나중에 온 글을
         # 먼저 골랐다). 실험용 방은 조건이 정한다
         experiment = config.experiment or {}
@@ -670,7 +671,7 @@ class Scheduler:
             if planned is None:  # 엔딩까지 편성을 마쳤다 — 남은 생성이 끝나면 종료
                 self.telemetry.log_decision(ctx, Decision(action="idle"))
                 break
-            # 투표 창이 닫히길(#279), 또는 곡 소개 전에 채팅을 기다린다(#460) — 그동안 만든 멘트가 방송을 잇는다
+            # 투표 창이 닫히길(#279), 또는 곡 소개 전에 채팅(#460)·사연(#463)을 기다린다 — 그동안 만든 멘트가 방송을 잇는다
             if planned is _PENDING:
                 step = self._run.spec.steps[self._run.step_index].kind if self._run else None
                 self.telemetry.log_decision(ctx, Decision(action="wait", corner_type=self.current_corner,
@@ -1397,12 +1398,29 @@ class Scheduler:
         곡 구간으로 나눈 방송의 곡 소개는 채팅을 받지 않는다(7.7.3절). 곡 소개는 앞 멘트가 충분히 남았으면 늦게
         만드는데(#239), 이야기 단계는 그보다 먼저 닫혀서 그 사이에 온 채팅이 곡 소개를 만들 때 만료됐다 —
         말하는 동안 보낸 채팅 70건 중 46건이 만료됐다(시나리오, 참여 강도 높음).
+        """
+        return (self.segments and self._may_quote(run.spec.mode("chat"), "talk")
+                and self._song_intro_not_due())
+
+    def _holds_messages(self, run: CornerRun) -> bool:
+        """읽을 사연이 떨어져도 곡 소개를 만들 때까지는 문자 소개를 닫지 않는다 — 그 사이에 온 사연을 이어서 읽는다 (#463).
+
+        문자 소개는 앞 멘트를 넉넉히 만들어 두면서 진행해서, 청취자가 코너 안내를 들었을 때는 이미 닫혀 있다. 그때 보낸
+        사연은 다음 문자 소개(순환 한 바퀴 뒤)까지 기다렸다. 읽는 건수(text_count)와 코너 예산은 그대로 지킨다.
+        """
+        return self._song_intro_not_due()
+
+    def _song_intro_not_due(self) -> bool:
+        """다음 차례가 곡이고 곡 소개를 만들 때가 아직 아니다 (#239) — 지금 단계를 닫지 않고 청취자를 기다려도 된다.
+
         다음 차례가 곡이 아니면 기다리지 않는다 — 곡 소개보다 오래 걸리는 멘트(문자 낭독 등)가 늦게 시작하면 무음이 난다.
+        엔딩에 넘어갈 때가 가까우면(남은 시간이 엔딩 몫보다 target_buffer_sec 이상 많지 않으면) 기다리지 않는다 —
+        클락은 코너가 닫힐 때 다음 차례를 정한다. 기다리는 사이 만들던 멘트가 남은 시간에 잡혀 그 판단이 엔딩 쪽으로
+        넘어가면 마지막 곡이 통째로 빠진다(시나리오 8회 중 7회, 방송이 2분 넘게 일찍 끝났다 — #463).
         """
         ctx = self._plan_ctx
-        if (ctx is None or not self.segments or self._forced is not None
-                or not self._may_quote(run.spec.mode("chat"), "talk")
-                or ctx.remaining_sec <= self.clock.closing_sec()):
+        if (ctx is None or self._forced is not None
+                or ctx.remaining_sec <= self.clock.closing_sec() + self.target_buffer_sec):
             return False
         upcoming = self.clock.upcoming(1)
         if not upcoming or not self._plays_song(upcoming[0].corner) \
