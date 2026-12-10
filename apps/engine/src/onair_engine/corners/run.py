@@ -125,8 +125,9 @@ class MaterialSources:
         self.inbox = MessageInbox() if inbox is None else inbox
         self.stories = StoryPool() if stories is None else stories
         self.votes = VoteBoard()  # DJ 대 청취자 코너의 고민과 라운드 — 엔진이 고민을 채운다 (#279)
-        # 이야기 단계의 말할 거리 — 채팅 풀·다시 꺼낼 이야기·갈래를 아는 편성 관리자가 채운다. 없으면 이야기 단계는 건너뛴다
-        self.talk_points: Callable[[CornerRun], dict | None] | None = None
+        # 이야기 단계의 말할 거리 — 채팅 풀·다시 꺼낼 이야기·갈래를 아는 편성 관리자가 채운다. 없으면 이야기 단계는 건너뛴다.
+        # PENDING이면 지금은 말할 거리가 없지만 단계를 닫지 않는다 (#460)
+        self.talk_points: Callable[[CornerRun], dict | object | None] | None = None
 
     def use_rss(self, rss: RssCollector) -> None:
         """방송 중에 형식이 바뀌어 뉴스 소재가 바뀐다 (#260). 이미 전한 기사 기록은 그대로 둔다."""
@@ -258,6 +259,8 @@ class CornerRun:
         if step.items != "talk_point":
             return self._sources.take(step.items, step.take, self.label)
         point = self._sources.talk_points(self) if self._sources.talk_points else None
+        if point is PENDING:  # 할 말은 없지만 아직 닫지 않는다 — 곡 소개를 만들 때까지 채팅을 기다린다 (#460)
+            return PENDING
         return [point] if point else []
 
     def can_steer(self, limit: int) -> bool:

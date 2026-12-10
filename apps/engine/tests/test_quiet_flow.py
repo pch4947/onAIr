@@ -2,6 +2,7 @@
 import asyncio
 import sqlite3
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from onair_engine.corners.run import CornerRun, Thread
@@ -16,6 +17,7 @@ from onair_engine.corners.steps import (
 )
 from onair_engine.domain import BlockScript, GenerationJob, ListenerRequest, Material, SegmentKind
 from onair_engine.format.clock import ClockEntry
+from onair_engine.inputs.votes import PENDING
 from onair_engine.pipeline.llm import REJECT, DummyLlmClient, LlmError, detect_step
 from onair_engine.pipeline.pipeline import GenerationPipeline
 from onair_engine.pipeline.safety import SafetyChecker
@@ -158,7 +160,8 @@ def _chat(body: str, rid: str = "c1") -> ListenerRequest:
     return ListenerRequest(request_id=rid, kind="chat", body=body, requester_ref="u", received_at=time.time())
 
 
-def test_chat_that_arrives_during_a_block_follows_it(tmp_path):
+def test_chat_that_arrives_during_a_block_cuts_it(tmp_path):
+    """채팅이 오면 남은 문단을 버리고 채팅부터 받는다 — 문단을 다 내고 받던 때는 1분 가까이 밀렸다 (#460)."""
     engine, _ = _engine(tmp_path, block=True, corners=["topic_talk"])
     scheduler = engine.scheduler
 
@@ -166,17 +169,76 @@ def test_chat_that_arrives_during_a_block_follows_it(tmp_path):
         run = _run(scheduler)
         block = scheduler._plan_block(run.spec)
         assert block is not None and block.parts == 4 and run.block_next == 1
-        scheduler.enqueue_request(_chat("저는 호빵파예요"))
-        points = [scheduler._talk_point(run) for _ in range(4)]
-        assert [(p["source"], p.get("part")) for p in points] == [
-            ("block", 1), ("block", 2), ("block", 3), ("chat", None)], "쓴 문단을 다 내고 바로 뒤에 인용한다"
+        assert scheduler._talk_point(run) == {"source": "block", "block": block, "part": 1}
+        chat = _chat("저는 호빵파예요")
+        scheduler.enqueue_request(chat)
+        assert scheduler._talk_point(run) == {"source": "chat"}
+        assert block.kept == 2, "이미 낸 두 문단만 나간다"
         assert scheduler._plan_block(run.spec) is None, "채팅이 있으면 한 번에 쓰지 않는다"
-        # 문단을 다 낸 뒤에는 채팅만 더 붙는다. 채팅이 화제를 바꾸면 그 화제로는 이야기를 잇는다
-        assert scheduler._quiet_point(run) is None
+        # 끊은 덩어리로 돌아가지 않는다 — 채팅만 더 붙는다. 채팅이 화제를 바꾸면 그 화제로는 이야기를 잇는다
+        scheduler.pool.remove(chat)
+        assert scheduler._talk_point(run) is None
         run.thread = Thread(topic="호빵", free_points=2)
         assert scheduler._quiet_point(run) == {"source": "topic"}
 
     asyncio.run(scenario())
+
+
+def test_block_goes_on_when_no_chat_can_be_picked(tmp_path):
+    """선별기가 고르지 않을 글(너무 긴 글)만 있으면 끊지 않는다 — 끊고 나면 주제만으로 쓴 멘트가 나간다."""
+    engine, _ = _engine(tmp_path, block=True, corners=["topic_talk"])
+    scheduler = engine.scheduler
+
+    async def scenario():
+        run = _run(scheduler)
+        block = scheduler._plan_block(run.spec)
+        scheduler.enqueue_request(_chat("겨울 간식 이야기 " * 10))
+        assert [scheduler._talk_point(run)["source"] for _ in range(3)] == ["block"] * 3
+        assert block.kept is None
+
+    asyncio.run(scenario())
+
+
+def test_talk_waits_for_chats_until_the_song_intro_is_due(tmp_path):
+    """할 말이 떨어져도 곡 소개를 만들 때까지는 이야기 단계를 닫지 않는다 — 그 사이에 온 채팅을 곡 앞에서 받는다 (#460).
+
+    곡 구간으로 나눈 방송의 곡 소개는 채팅을 받지 않는다. 예전에는 이야기 단계가 먼저 닫혀서, 곡 소개를 늦게
+    만드는 동안(#239) 온 채팅이 곡 소개를 만들 때 만료됐다.
+    """
+    engine, _ = _engine(tmp_path, segments=True, corners=["topic_talk"])
+    scheduler = engine.scheduler
+    scheduler.target_buffer_sec = 30
+    scheduler.clock.next(1e9), scheduler.clock.next(1e9)  # 오프닝, 오늘의 이야기 — 다음 차례는 곡 소개다
+    run = _run(scheduler)
+    run.thread = Thread(topic="겨울 간식", points_left=0, free_points=0)  # 할 말이 떨어졌다
+    run.step_index = next(i for i, s in enumerate(run.spec.steps) if s.items == "talk_point")
+    full = replace(scheduler._snapshot(), generated_buffer_sec=25, inflight_generations=0, remaining_sec=600)
+    scheduler._plan_ctx = full
+    assert scheduler._talk_point(run) is PENDING
+    assert run.next_step() is PENDING, "단계를 넘기지 않고 다음 차례에 다시 본다"
+    scheduler.enqueue_request(_chat("저는 호빵파예요"))
+    assert scheduler._talk_point(run) == {"source": "chat"}
+    scheduler.pool.drain()
+    scheduler._plan_ctx = replace(full, generated_buffer_sec=15)
+    assert scheduler._talk_point(run) is None, "곡 소개를 만들 때가 됐다 — 이야기를 닫는다"
+    scheduler._plan_ctx = replace(full, remaining_sec=60)
+    assert scheduler._talk_point(run) is None, "다음 차례가 엔딩이다"
+    scheduler._plan_ctx = full
+    scheduler.chat_rules = scheduler.chat_rules.model_copy(update={"song_segments": False})
+    assert scheduler._talk_point(run) is None, "곡 소개가 채팅을 받는 방송은 기다리지 않는다"
+
+
+def test_talk_does_not_wait_when_a_talk_corner_comes_next(tmp_path):
+    """다음 차례가 곡이 아니면 기다리지 않는다 — 곡 소개보다 오래 걸리는 멘트가 늦게 시작하면 무음이 난다."""
+    engine, _ = _engine(tmp_path, segments=True, corners=["topic_talk"])
+    scheduler = engine.scheduler
+    scheduler.target_buffer_sec = 30
+    scheduler.clock.next(1e9)  # 오프닝만 — 순환의 다음 차례는 오늘의 이야기다
+    run = _run(scheduler)
+    run.thread = Thread(topic="겨울 간식", points_left=0, free_points=0)
+    scheduler._plan_ctx = replace(scheduler._snapshot(), generated_buffer_sec=25, inflight_generations=0,
+                                  remaining_sec=600)
+    assert scheduler._talk_point(run) is None
 
 
 def test_openers_never_ask_listeners(tmp_path):
@@ -252,6 +314,29 @@ def test_block_is_written_once_and_voiced_by_paragraph(tmp_path):
     db = sqlite3.connect(tmp_path / "m.sqlite")
     stages = db.execute("SELECT stage, COUNT(*) FROM generation_log WHERE result = 'ok' GROUP BY stage").fetchall()
     assert dict(stages) == {"llm": 1, "l2": 1, "tts": 3}
+
+
+def test_cut_block_leaves_only_the_paragraphs_that_air_in_the_context(tmp_path):
+    """끊은 덩어리의 남은 문단은 직전 멘트 맥락에 두지 않는다 — 다음 멘트가 나가지 않은 말에 잇지 않게 (#460)."""
+    pipeline = _pipeline(tmp_path, RecordingLlm())
+
+    async def scenario():
+        written = BlockScript(3)
+        await pipeline.run(_job(BLOCK_STEP, block=written, part=0))
+        texts = list(pipeline._recent)
+        pipeline.cut_block(written, 1)  # 다 쓴 뒤에 끊었다
+        after_written = list(pipeline._recent)
+        pipeline._recent.clear()
+        early = BlockScript(3)
+        pipeline.cut_block(early, 2)  # 쓰는 중에 끊었다
+        await pipeline.run(_job(BLOCK_STEP, block=early, part=0))
+        return texts, after_written, list(pipeline._recent)
+
+    texts, after_written, after_early = asyncio.run(scenario())
+    pipeline.telemetry.close()
+    assert len(texts) == 3
+    assert after_written == texts[:1]
+    assert len(after_early) == 2
 
 
 class BrokenBlocks(RecordingLlm):

@@ -18,6 +18,7 @@ from typing import TypeVar
 
 from ..corners.steps import build_prompt, split_block
 from ..domain import (
+    BlockScript,
     GenerationJob,
     Material,
     Prompt,
@@ -210,6 +211,15 @@ class GenerationPipeline:
         self._worn.clear()
         self._persona_no += 1
 
+    def cut_block(self, block: BlockScript, kept: int) -> None:
+        """덩어리의 kept번째 문단부터는 나가지 않는다 — 직전 멘트 맥락에서도 뺀다 (#460).
+
+        맥락에는 대본을 쓰는 즉시 덩어리 전체가 들어간다. 두면 다음 멘트가 나가지 않은 문단을 "방금 한 말"로 보고 잇는다.
+        """
+        for text in block.cut(kept):
+            if text in self._recent:
+                self._recent.remove(text)
+
     def script_of(self, segment_id: str) -> str | None:
         """아직 송출 확인이 안 된 세그먼트의 대본. 모르는 세그먼트면 None."""
         return self._pending_air.get(segment_id)
@@ -337,9 +347,11 @@ class GenerationPipeline:
         # 합성을 기다리지 않고 맥락에 넣는다 — 바로 뒤 멘트가 이 대본을 보고 쓴다.
         # 쓰는 사이 페르소나가 바뀌었으면 이전 DJ의 대본이고 방송에도 나가지 않는다 — 넣지 않는다
         if persona_no == self._persona_no:
-            self._recent.extend(clean)
+            # 쓰는 사이 채팅이 와서 끊은 덩어리는 나갈 문단만 넣는다 (cut_block)
+            said = clean if job.block is None else job.block.keep(clean)
+            self._recent.extend(said)
             if not job.plain:  # 뉴스는 "~에 따르면"처럼 되풀이해야 하는 말이 있다 — 세지 않는다
-                for text in clean:
+                for text in said:
                     self._worn.add(text, prompt.user)
         if job.block is not None:
             job.block.resolve(clean)

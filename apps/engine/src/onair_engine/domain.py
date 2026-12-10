@@ -207,7 +207,21 @@ class BlockScript:
 
     def __init__(self, parts: int):
         self.parts = parts  # 계획한 문단 수 — 실제로 나온 문단이 적으면 남는 작업은 건너뛴다
+        self.kept: int | None = None  # 채팅에 자리를 내주고 끊었으면 나가는 문단 수 (#460)
         self._texts: asyncio.Future[list[str] | None] = asyncio.get_running_loop().create_future()
+
+    def cut(self, kept: int) -> list[str]:
+        """kept번째 문단부터는 내지 않는다 — 채팅이 와서 남은 문단을 버렸다 (#460).
+
+        이미 쓴 덩어리면 버린 문단을 돌려준다. 아직 쓰는 중이면 쓴 뒤에 keep이 거른다.
+        """
+        self.kept = kept
+        texts = self._texts.result() if self._texts.done() else None
+        return texts[kept:] if texts else []
+
+    def keep(self, texts: list[str]) -> list[str]:
+        """쓴 문단 가운데 나갈 것."""
+        return texts if self.kept is None else texts[:self.kept]
 
     def resolve(self, texts: list[str]) -> None:
         if not self._texts.done():
