@@ -3,7 +3,8 @@
 **대상**: `apps/engine`의 편성(코너·러닝오더)과 청취자 입력 처리 전체
 **상태**: v0.3 (2026-10-12) — **팀 합의 완료.** 관련 문서를 이 문서 기준으로 개정했다(13.1절). 엔진 쪽 미정 사항 결정은 14.1절, 연구 설계(10절)는 확정 전
 **v0.4 초안 (2026-11-02)**: 채팅 유형, 상황별 반영 정책, 반영 평가 기준 추가(5.1.3, 5.7, 9.5절) — 팀 합의 전. 엔진 구현과 계약 v1 호환 방식은 5.8절. 수치 표기: `[초기값]` = 지연 산술로 정한 값, `[임시값]` = 근거 없이 자리만 채운 값
-**대체하는 것**: [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) 4.1~4.3·4.5절, [PROJECT_PLAN.md](PROJECT_PLAN.md) 4.2·4.3(코너 부분)·5.4(요청 상태 머신)·7.1(지연 정의)·8장, [persona.md](persona.md) 2.2절과 `BehaviorSpec`. 각 문서는 2026-10-12에 이 문서 기준으로 개정했다(13.1절). 계약 변경은 백엔드 합의 전이라 [ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 10장에 제안으로만 두었다.
+**대체하는 것**: [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) 4.1~4.3·4.5절, [PROJECT_PLAN.md](PROJECT_PLAN.md) 4.2·4.3(코너 부분)·5.4(요청 상태 머신)·7.1(지연 정의)·8장, [persona.md](persona.md) 2.2절과 `BehaviorSpec`. 각 문서는 2026-10-12에 이 문서 기준으로 개정했다(13.1절). 계약 변경은 [ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 10장에 있고 2026-11-15에 전환했다.
+**폐지 (2026-12-01, #404)**: 뉴스 형식과 `dj_vs_listeners` 코너(7.6절)는 새 방송에서 고를 수 없다. 설계와 코드는 남겨 두었다
 
 - 표기: `[예시]` = 합의 전 예시값, `[미정]` = 결정되지 않은 선택, **권장 이름** = 코드에 아직 없는 이름
 - 이 문서는 기존 설계를 고치는 것이 아니라 **처음부터 다시 세운 것**이다. 기존 이름(러닝오더, SchedulingPolicy, ack, `request.state` 값)은 13절의 대응표로만 연결한다.
@@ -1016,7 +1017,7 @@ while 방송 중:
 
 ## 12. 백엔드 계약 변경안
 
-[ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 10장(v2 개정안)에 페이로드까지 구체화했다. 백엔드 팀 합의 전까지 **제안**이다.
+[ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 10장에 페이로드까지 구체화했고 2026-11-15에 v2로 전환했다(#157).
 
 | 이벤트 | 방향 | 변경 |
 |---|---|---|

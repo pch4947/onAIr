@@ -1,7 +1,7 @@
-# 엔진 ↔ 백엔드 통신 계약 (v1)
+# 엔진 ↔ 백엔드 통신 계약
 
-- **v2 개정안 (2026-10-12, 백엔드 합의 전)**: 코너·입력 반영 재설계([CORNER_DESIGN.md](CORNER_DESIGN.md))에 따른 변경 제안은 **10장**에 있다. 1~9장은 현재 구현된 v1이다.
-- 상태: **흐름(Redis) 중 세그먼트 제출·요청 전달·상태 통보는 엔진 구현 완료.** `station.created` 처리(3.3절)도 구현했다(#55). 엔진 REST(6장)도 구현했다(#64). 하트비트, 곡·사연 이벤트(3.4~3.5)는 미구현. 2026-10-08 팀 결정으로 9장의 미결 사항을 확정했다. 양쪽 모두 구현 전인 항목은 v1 안에서 확정하고, 이미 구현된 필드나 의미를 바꿀 때는 `contract_version`을 올린다.
+- **계약 v2 사용 중 (2026-11-15, #157)**: 운영은 v2로 주고받는다. 1~9장은 v1과 공통 규칙, **10장**은 v2에서 바뀐 것이다. 둘이 다르면 10장이 맞다. 받는 쪽은 v1도 계속 받는다(10.10절).
+- 상태: 하트비트 `engine.health`(3.1.1), 오디오 정리(5.1), 위치 삽입(10.9), voice design(10.12)만 미구현이다. 나머지는 양쪽에 구현했고 항목별 상태는 각 표에 있다. 이미 구현된 필드나 의미를 바꿀 때는 `contract_version`을 올린다.
 - **결정 (2026-09-20, 확인 1)**
   - **흐름은 Redis Streams** — 세그먼트 제출, 요청 전달, 상태 통보, 스테이션 수명주기
   - **관측도 Redis 푸시가 기본** — 엔진이 `engine.health` 하트비트로 상태를 밀어주고, 백엔드가 그 값으로 운영자 콘솔(F-14)을 구성한다 (설계 문서 5.3의 원래 방향)
@@ -15,7 +15,7 @@
   - 음원은 카탈로그가 아니라 **YouTube 재생** (기획서 F-34) — 곡 정보는 백엔드가 엔진에 알려준다 (3.4절)
   - 9장 미결 사항 11개는 엔진 측 제안대로 확정
 - 엔진 구현: `apps/engine/src/onair_engine/transport.py`의 `RedisTransport`
-- 근거: 노션 "백엔드→엔진" API 표, [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) 5·6장, [BACKEND_MIGRATION.md](BACKEND_MIGRATION.md) "Redis 전달 계약 제안", [persona.md](persona.md)
+- 근거: 노션 "백엔드→엔진" API 표, [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) 5·6장, [persona.md](persona.md)
 
 ## 1. 스트림
 
@@ -47,8 +47,9 @@
 | type | payload | 상태 |
 |---|---|---|
 | `segment.submitted` | `SegmentSubmission` (설계 문서 5.1) | 구현 |
-| `request.state` | `{"request_id", "state"}` — state: `screened` `queued` `generating` `generated` `rejected` `expired` `cancelled` | 구현 (`cancelled`는 미구현 — 3.2 `request.cancelled`). `expired`는 창이 지나도록 선택되지 못했거나 방송이 끝난 입력의 종결 상태 — 기존 값의 의미가 바뀌지 않아 `contract_version`은 1 그대로 (#157) |
+| `request.state` | `{"request_id", "state"}` — state: `screened` `queued` `generating` `generated` `rejected` `expired` `cancelled` | 구현 (v2 값은 10.4절, `cancelled`는 3.2 `request.cancelled`). `expired`는 창이 지나도록 선택되지 못했거나 방송이 끝난 입력의 종결 상태 — 기존 값의 의미가 바뀌지 않아 `contract_version`은 1 그대로 (#157) |
 | `engine.health` | 3.1.1 참고 — 운영자 콘솔이 쓰는 스테이션 현재 상태 | 미구현 |
+| `corner.changed` · `vote.open` · `track.suggest` | 10.7절, 10.8절, 3.4절 | 구현 (엔진 설정으로 켠다) |
 | `station.started` | `{"topic"}` — 검증 통과, ack 사전 렌더링 완료. 첫 세그먼트가 곧 나온다. `topic`은 이 방송의 확정된 주제(호스트가 비웠으면 엔진이 생성한 값) — 백엔드는 이 주제로 게시판 사연 후보를 고른다 (3.5절) | 구현 (호스트가 비운 주제는 아직 컨셉을 그대로 쓴다 — LLM 생성은 오프닝 코너 작업에서) |
 | `station.rejected` | `{"reason": "invalid_payload"\|"unknown_voice"\|"llm_unavailable"\|"tts_unavailable", "detail"}` — 방송을 시작하지 않았다. `detail`은 사람이 읽는 원인 (예: `persona.examples: List should have at most 5 items after validation, not 6`). `tts_unavailable`은 TTS 키 누락·보이스 목록 조회 실패·ack 사전 렌더링 실패 (#55에서 추가 — 양쪽 구현 전이라 v1 안에서 확정) | 구현 |
 
@@ -107,12 +108,14 @@
 | `request.cancelled` | `{"request_id", "reason": "listener"\|"operator"}` | `queued`면 큐에서 빼고 `cancelled` 통보. `generating`이면 생성은 끝까지 하되 결과를 버리고 `cancelled` 통보. 이미 제출했으면(`generated`) 엔진은 아무것도 하지 않는다 — 제출된 세그먼트를 빼는 것은 백엔드 몫 | 엔진 구현(#167). 백엔드 상태 값에 `cancelled`가 없어 계측에만 남기고, 백엔드는 아직 이 이벤트를 보내지 않는다 |
 | `station.created` | 3.3절 | EngineManager가 StationEngine 기동, ack 캐시 사전 렌더링 → `station.started` 또는 `station.rejected`. 같은 `station_id`가 다시 오면(재전달) 무시한다 | 구현 |
 | `station.closed` | `{"reason": "normal"\|"operator_stop"}` | 진행 중 생성 취소, 계측 플러시 후 인스턴스 종료 | 구현 (`reason`은 아직 미사용) |
-| `track.queued` | 3.4절 — 다음에 틀 곡 정보 | 다음 곡으로 기억해 두고, 러닝오더가 음악 칸에 오면 소개 멘트 생성 (`music_ref`로 그 곡 지정) | 미구현 |
-| `track.started` | 3.4절 — 곡 재생 시작 | 곡이 끝나는 시각을 버퍼 계산에 반영 | 미구현 |
+| `track.queued` | 3.4절 — 다음에 틀 곡 정보 | 다음 곡으로 기억해 두고, 클락이 곡 소개에 오면 소개 멘트 생성 (`music_ref`로 그 곡 지정) | 구현 |
+| `track.started` | 3.4절 — 곡 재생 시작 | 곡이 끝나는 시각을 버퍼 계산에 반영 | 구현 |
+| `track.skip` · `track.suggest_failed` | 3.4절 — 곡 넘기기, DJ 선곡 실패 | 3.4절 | 구현 (#405, #295) |
+| `segment.started` · `vote.result` | 10.6절, 10.8절 | 10.6절, 10.8절 | 구현 (#157, #279) |
 | `board.story` | 3.5절 — 게시판 사연 후보 | L0 검사 후 사연 풀에 적재, 사연 코너가 고른다 | 구현 (엔진 #167, 백엔드 #169) |
 | `board.story.withdrawn` | 3.5절 — `{"story_id"}` 다른 방에서 읽혔거나 삭제된 사연 | 사연 풀에서 뺀다 (이미 생성 중이면 결과를 버린다) | 구현 (엔진 #167, 백엔드 #169·#161) |
 | `backpressure` | `{"d_total_ms", "threshold_ms", "severity"}` | `d_total_ms`를 엔진 버퍼 계산의 기준으로 쓴다 — 보고 시각 이후 흐른 시간만큼 빼고, 그 뒤 엔진이 제출한 분량을 더한다. `target_buffer_sec` 이상이면 생성을 쉰다. 30초 넘게 보고가 없으면 엔진 자체 추정으로 돌아간다. `severity`가 `low`·`critical`이면 `ScheduleContext.backpressure`를 켠다 (#61) | 구현 (filler 우선·요청 보류 같은 정책 반영은 정책 A/B/C에서) |
-| `state.transition` | `{"segment_id", "state": "MIXING"\|"PUBLISHED"\|"PLAYED", "at"}` | 재배치 가능 집합에서 제거, 계측 기록. **`PUBLISHED`를 받은 멘트만 "송출됨"으로 기억에 넣는다** (결정 2026-10-08) | 수신만, 무시 (M3) |
+| `state.transition` | `{"segment_id", "state": "MIXING"\|"PUBLISHED"\|"PLAYED", "at"}` | 재배치 가능 집합에서 제거, 계측 기록. **`PUBLISHED`를 받은 멘트만 "송출됨"으로 기억에 넣는다** (결정 2026-10-08) | 구현 — `PUBLISHED`만 쓴다(송출된 대본을 `aired_log`에 기록). 재생 시작은 `segment.started`로 확정한다 |
 | `corner.skip` | `{"corner"}` — 형식 파일의 코너 키 (`topic_talk`, `text_corner`, `music_intro` 등). 테스트 화면의 코너 버튼 (백엔드 #206) | 지금 코너를 끝내고 다음 차례에 고른 코너로 들어간다. 그 뒤는 원래 순환으로 이어진다. 아직 제출하지 않은 멘트(생성 중인 것 포함)는 내보내지 않고 곡과 입력을 되돌린다. 진입 조건을 못 채우면(문자 0건, 다음 곡 없음) 평소처럼 대체 코너로 가거나 건너뛰고 순환을 잇는다. 형식에 없는 코너, 오프닝·엔딩, 엔딩이 시작된 뒤의 요청은 무시한다. 응답 이벤트는 없다 — 결과는 이벤트 로그(6.1절)의 `코너 변경 요청 · …`, `코너 변경 무시 · … (사유)`와 `corner.changed`로 보인다 | 구현 (#259) |
 | `segment.discarded` | `{"segment_ids": [...]}` — 백엔드가 대기열에서 빼 재생하지 않을 세그먼트. `corner.skip`과 함께 보낼 때는 **먼저** 보낸다 | 그 세그먼트가 인용한 입력을 되돌리고(채팅은 후보 풀, 문자는 받은편지함, 사연은 사연 풀 — `request.state`는 `queued`로 돌아간다), 길이를 버퍼 계산과 송출 위치 추정에서 뺀다. 곡 소개(`music_ref`)였으면 그 곡을 다음 곡 소개 차례로 되돌리고 같은 `music_ref`로 다시 제출한다 — **백엔드는 버린 곡 소개가 잡아 둔 곡 예약을 풀어야 한다** (아래). `corner.changed`가 가리킨 세그먼트였으면 다음 세그먼트에서 다시 알린다. 모르는 id와 이미 재생을 시작한 세그먼트는 무시한다 | 구현 (#259) |
 | `station.persona_changed` | `{"persona"}` — `station.created`의 `persona`와 같은 구조(목소리 포함, 백엔드가 새 `persona_id` 발급). 테스트 화면의 페르소나 버튼 (백엔드 #270). 아직 송출하지 않은 멘트는 `segment.discarded`로 **먼저** 보낸다 | 방 생성 때와 같은 기준(형식, 보이스 목록, 안전 규칙 L0)으로 검사한 뒤, 이후 대본과 TTS 목소리에 새 페르소나를 쓴다. 아직 제출하지 않은 멘트(생성 중인 것 포함)는 이전 DJ의 것이라 내보내지 않고 입력과 곡을 되돌린다. 하던 말 코너는 새 DJ가 처음부터 다시 하고, 곡 소개는 다시 하지 않는다(곡은 다음 곡 차례에 나온다). 연결 멘트(glue)는 뒤에서 새 목소리로 다시 합성하고, 끝날 때까지는 연결 멘트 없이 코너에 들어간다. 주제·남은 시간·순환 차례·방송된 내용 기억은 그대로다. **걸리면 바꾸지 않고 이전 페르소나로 계속 방송한다** — 응답 이벤트는 두지 않고 엔진 이벤트 로그(6.1절)에 `페르소나 전환 거절 · 사유`를 남긴다 (아래). `persona_id`가 없으면 거절하고, 지금 페르소나와 같은 `persona_id`가 다시 오면(재전달) 무시한다 | 구현 (백엔드 #270, 엔진 #261) |
@@ -139,7 +142,7 @@
     "persona_id": "psn_7c1e",
     "style": {"formality": "polite", "energy": "low", "humor": "rare"},
     "music_taste": ["발라드", "어쿠스틱"],
-    "voice": "<Cartesia 보이스 ID>",
+    "voice": "<보이스 ID>",
     "dj_name": "새벽",
     "concept": "심야 스터디 라디오",
     "tone": "차분하고 따뜻한 존댓말. 말수가 적고 문장이 짧다",
@@ -158,7 +161,7 @@
 로컬에서 백엔드 대신 넣어 보기 — 엔진은 `onair-engine --transport redis --serve`로 띄운다. `voice`는 `onair-engine --list-voices`의 ID로 바꾼다 (`pipeline.tts: dummy`면 보이스를 검사하지 않는다):
 
 ```powershell
-wsl redis-cli XADD engine:control '*' type station.created contract_version 1 event_id evt_demo2 station_id st_8f2a at 1789500000 payload '{"broadcast_minutes":30,"persona":{"persona_id":"psn_demo","style":{"formality":"polite","energy":"low","humor":"rare"},"voice":"<Cartesia 보이스 ID>","dj_name":"새벽","concept":"심야 스터디 라디오","tone":"차분하고 따뜻한 존댓말","examples":["새벽 한 시가 넘었네요.","오늘 분량을 다 못 끝내도 괜찮아요.","졸리면 물 한 잔이요."]}}'
+wsl redis-cli XADD engine:control '*' type station.created contract_version 1 event_id evt_demo2 station_id st_8f2a at 1789500000 payload '{"broadcast_minutes":30,"persona":{"persona_id":"psn_demo","style":{"formality":"polite","energy":"low","humor":"rare"},"voice":"<보이스 ID>","dj_name":"새벽","concept":"심야 스터디 라디오","tone":"차분하고 따뜻한 존댓말","examples":["새벽 한 시가 넘었네요.","오늘 분량을 다 못 끝내도 괜찮아요.","졸리면 물 한 잔이요."]}}'
 wsl redis-cli XRANGE engine:st_8f2a:out - + COUNT 3   # station.started 또는 station.rejected
 ```
 
@@ -414,7 +417,7 @@ DJ가 실제 곡의 끝부분·인트로 위에 겹쳐 말하고 그동안 곡 �
   "energy": "low",
   "humor": "rare",
   "music_taste": ["발라드", "어쿠스틱"],
-  "voice": "<Cartesia 보이스 ID>",
+  "voice": "<보이스 ID>",
   "dj_name": null,
   "host_note": "공부하는 사람 옆에 조용히 있어 주는 DJ"
 }
@@ -476,7 +479,7 @@ POST /v1/stations/{station_id}/song-requests/check
 | 스테이션 종료 | Redis `station.closed` (`reason`) |
 | 요청 전달 | Redis `request.arrived` |
 | 요청 큐·상태 조회 | **REST 없음** — `request.state` 전이 + 하트비트 `pending_requests` |
-| 요청 취소 | Redis `request.cancelled` — 엔진 미구현 |
+| 요청 취소 | Redis `request.cancelled` — 엔진 구현, 백엔드는 아직 보내지 않는다 |
 | 백프레셔 통보 | Redis `backpressure` |
 | 세그먼트 상태 전이 통보 | Redis `state.transition` |
 | 상태 전이 일괄 통보 | **불필요** — 스트림에 연달아 XADD |
@@ -553,11 +556,11 @@ wsl redis-cli XADD engine:st_local_dev:in '*' type request.arrived contract_vers
 2. 게시판 사연과 주제를 맞추는 방법 — 태그 / 임베딩 유사도 (3.5절)
 3. 장르 라벨링 방법 — 플레이리스트 선곡과 `music_taste` 매칭에 필요. 비공식 YouTube API는 약관·차단 위험이 있어, 공식 음악 메타데이터 서비스(Last.fm·MusicBrainz 태그) → 없으면 LLM 분류를 권장
 4. 예시값 확정 — REST 포트, persona 필드 길이 제한, 초안 응답 목표, 사연 후보 수, 신청곡 검색 결과 수·길이 상한
-5. v2 개정안 합의 — 10장. 특히 `input_refs` 전환(10.5), 위치 삽입 지원 여부(10.9)
+5. 위치 삽입 지원 여부 (10.9절)
 
-## 10. v2 개정안 — 코너 재설계 반영 (제안, 백엔드 합의 전)
+## 10. 계약 v2 — 코너 재설계 반영
 
-코너·입력 반영 재설계([CORNER_DESIGN.md](CORNER_DESIGN.md))에 따른 계약 변경 **제안**이다. 1~9장(v1)은 지금 양쪽에 구현된 계약이므로 그대로 두고, 백엔드 파트와 합의하면 v1 본문에 반영한 뒤 `contract_version`을 **2**로 올린다. 이미 구현된 필드의 의미가 바뀌므로(`request.arrived.kind`, `request.state` 값, `segment.submitted.request_ref`) 버전을 올려야 한다.
+코너·입력 반영 재설계([CORNER_DESIGN.md](CORNER_DESIGN.md))에 따른 계약 변경이다. 2026-10-12에 제안했고 2026-11-15에 운영을 v2로 바꿨다(#157, 전환 순서는 10.10절). 이미 구현된 필드의 의미가 바뀌어(`request.arrived.kind`, `request.state` 값, `segment.submitted.request_ref`) 버전을 올렸다.
 
 - **문서 초안과 구현을 나눈다** (PR #101 백엔드 리뷰, 2026-10-12) — 이 장은 방향에 대한 합의이고, 실제 v2 구현은 항목별로 해당 개발 단계에서 이슈로 확정한다. 아직 정하지 않은 세부는 `[확정 전]`으로 표시하고 10.11절에 모았다.
 - 백엔드 검토 결과: 재생 시점 구분(10.6)과 v1 유지·v2 분리 방향에 동의. `kind`·`nickname`·`input_refs` 전환 가능. 위치 삽입(10.9)은 구현 가능하나 현재 미지원.
@@ -755,7 +758,7 @@ wsl redis-cli XADD engine:st_local_dev:in '*' type request.arrived contract_vers
 
 ### 10.10 엔진 구현 순서
 
-v2 합의 전까지 엔진은 v1을 유지한다. 합의 후 [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) 9장 M3~M5에서 다음 순서로 바꾼다.
+1~3은 구현했고 4는 하지 않았다.
 
 1. `station.created` 추가 필드 (M3 — 형식·클락)
 2. `request.arrived` `kind`·`nickname`, `request.state` 새 값, `segment.submitted` `input_refs`·`reflection_levels`·`kind: glue`, `segment.started` 처리, `state.transition` `PUBLISHED` 처리(방송 맥락), `corner.changed`, `selected` 이후 취소 (M4 — 입력 반영)
@@ -783,9 +786,9 @@ v2 합의 전까지 엔진은 v1을 유지한다. 합의 후 [ENGINE_ARCHITECTUR
 
 결정된 것: `segment.started`는 모든 세그먼트에 보내고 입력 없는 통보는 엔진이 무시한다, 상태는 받은 시점에 바꾸되 지표는 `started_at`으로 계산한다, 재전달은 `segment_id` 단위로 멱등 처리한다(10.6).
 
-### 10.12 TTS 제공자 전환 — Gemini TTS (제안, 2026-10-30)
+### 10.12 TTS 제공자 전환 — Gemini TTS (2026-10-30)
 
-TTS를 Cartesia에서 Gemini TTS(`gemini-3.8-flash-tts`)로 바꾼다(선정 기준을 persona 반영 가능성으로 바꿈). 설계는 [persona.md](persona.md) 9.3절. 백엔드·프론트와 합의 전 **제안**이다.
+TTS를 Cartesia에서 Gemini TTS(`gemini-3.8-flash-tts`)로 바꾼다(선정 기준을 persona 반영 가능성으로 바꿈). 설계는 [persona.md](persona.md) 9.3절. 제공자 전환과 보이스 목록은 구현했다(#153). 아래의 `voice_style`·`voice_description` 필드와 voice design REST는 만들지 않았다 — 말투 지시는 새 필드 없이 `style.energy`로 정한다(#369).
 
 **persona 필드**
 

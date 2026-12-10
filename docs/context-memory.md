@@ -2,9 +2,9 @@
 
 > **한 줄 요약** — **실제로 송출된 것**만 채널(방)별 하나의 기록에 남기고, 그 기록에서 **프롬프트용 요약**과 **분석용 로그** 두 개의 뷰를 뽑는다. 프롬프트에는 전체 기록이 아니라 요약 + 최근 N개만 넣는다.
 
-- 관련 문서: [persona.md](persona.md) (표현 층과 기억 층), [CORNER_DESIGN.md](CORNER_DESIGN.md) (입력 상태 머신·반영 단계 — 9절), [PROJECT_PLAN.md](PROJECT_PLAN.md) (기획서 rev.11 — 4.2 요청 반영의 정의, 5.1 persona·context 관리, 8장 연구 설계 초안), [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) (4.4 방송 맥락, 7장 계측), [ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md)
+- 관련 문서: [persona.md](persona.md) (표현 층과 기억 층), [CORNER_DESIGN.md](CORNER_DESIGN.md) (입력 상태 머신·반영 단계 — 9절), [PROJECT_PLAN.md](PROJECT_PLAN.md) (기획서 rev.13 — 4.2 요청 반영의 정의, 5.1 persona·context 관리, 8장 연구 설계 초안), [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) (4.4 방송 맥락, 7장 계측), [ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md)
 - 표기: `[예시]` = 팀 합의 전 예시값, `[미정]` = 결정되지 않은 선택, **권장 이름** = 코드에 아직 없는 이름
-- 코드 기준: `main` (2026-10-08 확인).
+- 코드 기준: `main` (2026-12-10 확인).
 - **결정 (2026-10-08, 팀 회의)**: 송출 기준 시점은 **`PUBLISHED`**(3.1절), 요청의 성격(`intent`) 판정은 **규칙 기반**(5절 — 규칙은 초안), persona 저장소는 백엔드 신규 DB이고 송출 이력·요약은 엔진 SQLite(3.2절).
 
 ## 현재 구현 상태
@@ -12,16 +12,16 @@
 | 항목 | 상태 | 근거 (코드) |
 |---|---|---|
 | 직전 멘트를 프롬프트에 넣기 (Working) | **부분 구현** | [pipeline/pipeline.py](../apps/engine/src/onair_engine/pipeline/pipeline.py) `GenerationPipeline._recent: deque[str]`(maxlen = `StationConfig.recent_segments`, 기본 8)와 `_with_context()`. 요약 없이 대본 원문을 그대로 넣는다. 대본이 L2를 통과하면 바로 넣는다 — 합성을 기다리면 동시에 만드는 다음 멘트가 앞 멘트를 모르고 쓴다(#262). 대본은 한 번에 하나씩 쓴다 |
-| 송출 이력 (Episodic) | **미구현(설계)** | `AiredHistory` 류 없음. `_recent`는 **TTS 완료 시점**에 기록하며 메모리에만 있다 |
+| 송출 이력 (Episodic) | **부분 구현** | 송출된 대본은 엔진 SQLite `aired_log`에 남는다(#167). 방송에 나간 청취자 이야기는 [inputs/callbacks.py](../apps/engine/src/onair_engine/inputs/callbacks.py)가 들고 있다가 엔딩 돌아보기에 쓴다. 설계의 `AiredHistory` 하나로 묶지는 않았다 |
 | 기록 기준 = 실제 송출 | **부분 구현** | `PUBLISHED`를 받으면 대본을 `pending_air`에서 `aired_log`로 옮긴다(#167). 프롬프트 맥락은 아직 생성 기준(`_recent`)이다 — 버퍼만큼 앞서 만들므로, 송출 기준으로 바꾸면 방금 만든 대본을 모르고 반복하게 된다. 맥락 설계와 함께 바꾼다 |
-| 결정 로그 | **구현됨** | [telemetry.py](../apps/engine/src/onair_engine/telemetry.py) `Telemetry` — SQLite `decision_log`, `request_log`, `generation_log` |
-| 요청 기록 | **부분 구현** | `ListenerRequest(request_id, kind, body, requester_ref, received_at, state)` ([domain.py](../apps/engine/src/onair_engine/domain.py)) + `request_log`(상태 전이 시각). 반영 단계(①~④) 시각·선별 여부 없음 |
+| 결정 로그 | **구현됨** | [telemetry.py](../apps/engine/src/onair_engine/telemetry.py) `Telemetry` — SQLite `decision_log`, `selection_log`, `generation_log` 등 |
+| 요청 기록 | **구현됨** | `input_log`(입력과 상태 전이), `selection_log`(고른 것과 고르지 않은 것), `reflection_log`(방송에 나간 시각과 반영 단계) |
 | 화자별 관계 요약 (Affective) | **미구현(설계)** | — |
 | 요약 갱신 | **미구현(설계)** | — |
 | 채널별 독립 | **구현됨** | `GenerationPipeline`이 스테이션마다 생성되고, `Telemetry`는 모든 행에 `station_id`를 남긴다 |
 | 기억 텍스트의 데이터 블록 분리 | **구현됨** | `_with_context()`가 직전 대본을 `data_block(RECENT, …)`으로 넣는다 (#38) |
-| 행동 로깅·채팅 분류 | **미구현(설계)** | — |
-| persona·context 영속 저장소 | **미구현(설계 확정)** | persona는 백엔드 신규 DB, 송출 이력·요약·방송 시점 persona 사본은 엔진 SQLite ([persona.md](persona.md) 2.4절, 3.2절) |
+| 행동 로깅·채팅 분류 | **구현됨** | 반응형·독립형은 규칙([inputs/classify.py](../apps/engine/src/onair_engine/inputs/classify.py)), 불만·농담과 주제 관련 여부는 LLM([inputs/chat_tone.py](../apps/engine/src/onair_engine/inputs/chat_tone.py))이 나눈다. 5절의 `intent` 분류와는 이름과 기준이 다르다 |
+| persona·context 영속 저장소 | **부분 구현** | persona는 백엔드 Redis의 "내 DJ"(#437), 송출 대본과 방송 시점 persona 사본은 엔진 SQLite. 요약은 없다 ([persona.md](persona.md) 2.4절, 3.2절) |
 
 ---
 
@@ -47,8 +47,8 @@
 ### 3.1 기록 기준은 "생성"이 아니라 "실제 송출"이다
 
 - 생성됐지만 큐에서 교체되어 나가지 않은 세그먼트를 기록하면, **방송에 나가지 않은 소재를 이미 다룬 것으로 보고 걸러내게 된다.** 반대로 청취자는 들은 적 없는 내용을 DJ가 "아까 말씀드린"이라고 부를 수도 있다.
-- **현재 어긋남** — `_recent`는 TTS 직후(`GenerationPipeline._finish`)에 추가된다. 재배치·취소(ENGINE_ARCHITECTURE 4.1)가 구현되면 이 차이가 실제 문제가 된다.
-- **필요한 것** — 백엔드의 `state.transition` 이벤트(`{"segment_id", "state": "PUBLISHED", "at"}`)를 엔진이 받아 처리해야 한다. 현재 계약에는 정의만 있고 엔진은 무시한다(M3).
+- **현재 어긋남** — `_recent`는 대본이 안전 검사를 통과하면 바로 추가된다(#262). 이야기 덩어리에서 나가지 않은 문단은 빼지만(#460), 코너 버튼 등으로 버린 멘트는 프롬프트 맥락에 남을 수 있다.
+- **필요한 것** — 백엔드의 `state.transition` 이벤트(`{"segment_id", "state": "PUBLISHED", "at"}`)를 엔진이 받아 처리해야 한다. 엔진은 이 이벤트로 `aired_log`를 쓴다(#167).
 - **송출 기준은 `PUBLISHED`다** (결정 2026-10-08). 세그먼트가 공개된 시점을 "방송에 나갔다"로 본다 — 늦게 들어온 청취자도 그 시점부터 들을 수 있기 때문이다. `PLAYED`는 계측(재생 완료 시각)에만 쓴다.
 - 송출 확인 전까지 생성 완료 세그먼트는 **권장 이름** `pending_air` 상태로 따로 들고 있다가, 송출 이벤트가 오면 이력으로 옮긴다. 교체·취소되면 버린다.
 

@@ -2,7 +2,8 @@
 # 대본 엔진 아키텍처 설계
 
 **대상**: `apps/engine` — PROJECT_PLAN.md(rev.12) 9장 "역할 분담"의 대본 엔진 파트
-**상태**: 초안 v0.5 (2026-10-12) — 점진적으로 개정하며 관리
+**상태**: v0.13 (2026-12-10) — M5까지 구현했다. M6(실험)은 선별 기준 교체와 계측만 있고 지연 결합은 없다
+**v0.13 변경**: 구현에 맞춰 정리 — 8장을 실제 디렉토리로 교체, DJ 선곡(#295)을 4.8절에 반영, 7장에 계측 테이블 추가. 뉴스 형식과 `dj_vs_listeners` 코너는 2026-12-01에 폐지했다(#404) — 코드와 설계는 남아 있고 새 방송에서 고를 수 없다
 **v0.12 변경**: 엔진 패널 이벤트(#208) — `event_log`, `GET /v1/stations/{id}/events`. 기존 계측 기록 지점에서 화면용 요약을 함께 남긴다([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 6.1절)
 **v0.11 변경**: 게시판 사연 주제 관련도 판정(#204) — `inputs/story_judge.py`, `story_judge_log`. `MaterialSources`가 엔진이 넘긴 빈 inbox·사연 풀을 기본값으로 바꾸던 문제 수정([CORNER_DESIGN.md](CORNER_DESIGN.md) 5.4절)
 **v0.10 변경**: 집계 언급·예고 구현(#186) — `inputs/aggregate.py`, `Clock.upcoming`, `aggregate_log`([CORNER_DESIGN.md](CORNER_DESIGN.md) 9.2절)
@@ -10,7 +11,7 @@
 **v0.8 변경**: 입력 라우팅 구현(#167) — 종류별 저장소, 문자 낭독(READ), 게시판 사연·신청곡 한마디(FEATURE), 취소, `corner.changed`(꺼 둠), 송출 이력(`aired_log`). DEFER·HELD는 저장소 유지로 대체했다([CORNER_DESIGN.md](CORNER_DESIGN.md) 5.8절). 문자·사연·코너 알림은 백엔드 작업(#168, #169, #170) 전까지 실제 방송에서 쓰이지 않는다
 **v0.7 변경**: 채팅 반영 정책 구현 — 유형 분류·송출 기준 앵커·`QuoteSelector`·상황별 정책·평가 지표(`inputs/`, 계약 v1 호환, [CORNER_DESIGN.md](CORNER_DESIGN.md) 5.8절), TTS 텍스트 정규화(`pipeline/normalize.py`). M4의 READ·FEATURE·라우터·계약 v2 이벤트는 남았다
 **v0.6 변경**: TTS를 Cartesia에서 **Gemini TTS로 전환**(2026-10-30, 선정 기준을 persona 반영 가능성으로) — 확인 3 갱신, 채팅 텍스트 정규화를 Cartesia 발음 사전에서 엔진 코드로 이동. 목소리·스타일 지시 설계는 [persona.md](persona.md) 9.3절
-**v0.5 변경**: 코너·입력 반영 재설계([CORNER_DESIGN.md](CORNER_DESIGN.md), 팀 합의 완료) 반영 — 고정 러닝오더 + 전역 정책(`SchedulingPolicy`)을 **형식 → 클락 → 코너** 구조와 **입력 라우팅·선별기**로 교체(3장, 4.1~4.3절), 요청별 ack 단축 경로를 접착 요소 사전 렌더(`GlueBank`)로 교체(4.5절), 계측을 입력 상태·선별 로그 중심으로 재구성(7장), 디렉토리·단계별 계획 갱신(8~9장), 확인 6·12 무효(10장). 코드는 아직 v0.4 구조다 — 이 문서는 **목표 구조**이고, 현재 코드와의 대응은 [CORNER_DESIGN.md](CORNER_DESIGN.md) 13절
+**v0.5 변경**: 코너·입력 반영 재설계([CORNER_DESIGN.md](CORNER_DESIGN.md), 팀 합의 완료) 반영 — 고정 러닝오더 + 전역 정책(`SchedulingPolicy`)을 **형식 → 클락 → 코너** 구조와 **입력 라우팅·선별기**로 교체(3장, 4.1~4.3절), 요청별 ack 단축 경로를 접착 요소 사전 렌더(`GlueBank`)로 교체(4.5절), 계측을 입력 상태·선별 로그 중심으로 재구성(7장), 디렉토리·단계별 계획 갱신(8~9장), 확인 6·12 무효(10장). 이 개정 때 코드는 v0.4 구조였다 — 기존 코드와의 대응은 [CORNER_DESIGN.md](CORNER_DESIGN.md) 13절
 **v0.4 변경**: 2026-10-08 팀 결정 반영 — 음원을 카탈로그에서 YouTube 재생(백엔드, F-34)으로 전환(확인 5 무효, 확인 7 결정), 코너를 오프닝·본 코너·엔딩 3단계로 세분화, 방송 길이 MVP 30~60분, 게시판 사연 코너 추가, 코너별 정책 대응표 평가안, ①단계 낭독으로 ack 방식 변경(확인 6), LLM `gpt-6-luna`·TTS Cartesia 결정(확인 3), BGM 더킹은 별도 BGM 방식으로 결정(확인 14)
 **v0.3 변경**: 확인 사항 2·5·9·10 결정 반영 — 다중 스테이션 운영 검증 필수화(EngineManager 도입), 음원 카탈로그의 엔진 소유 확정, MVP 임시 코너 세트 확정, 방송 맥락 범위 확정
 **v0.2 변경**: 기획서 rev.8 반영 — 기술 스택·개발 일정·범위 제외 장 삭제(별도 문서 이관 예정)에 따라 주차 기반 일정 참조를 제거하고 장 번호를 재정렬(역할 분담 10→9장, 리스크 12→10장)
@@ -243,7 +244,8 @@ GenerationJob
 ### 4.8 곡 — YouTube 재생 (결정 2026-10-08, F-17·F-34)
 
 - **곡 선정과 재생은 백엔드**가 한다(F-34, YouTube 플레이리스트 서버 재생). 곡 출처는 플레이리스트, 청취자 신청곡(YouTube 링크), 호스트가 지정한 첫 곡, 투표로 정한 마지막 곡이다.
-- **엔진은 곡을 고르지 않는다.** 백엔드가 다음 곡을 미리 정해 `track.queued`(제목·아티스트·길이)로 알려주면, 클락이 `music_intro`에 왔을 때 그 곡의 소개 멘트를 만들어 `music_ref`로 지정한다. **어떤 곡은 백엔드, 언제는 엔진**이다 ([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 3.4절).
+- **어떤 곡은 백엔드, 언제는 엔진이 정한다.** 백엔드가 다음 곡을 미리 정해 `track.queued`(제목·아티스트·길이)로 알려주면, 클락이 `music_intro`에 왔을 때 그 곡의 소개 멘트를 만들어 `music_ref`로 지정한다 ([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 3.4절).
+- **DJ 선곡** (#295) — 들고 있는 다음 곡이 없으면 엔진이 방의 장르와 주제로 곡 후보를 내 `track.suggest`로 보내고, 백엔드가 찾아 대기열에 넣는다. 청취자 신청곡이 방에 어울리는지도 엔진이 판정한다(#301, 계약 6.4절).
 - **곡 시간** — 엔진은 `track.started`의 시작 시각과 `duration_ms`로 곡이 끝나는 시각을 안다. 버퍼 계산에 곡 재생 시간을 더한다(4.1절, 구현 항목). 곡 재생 중은 `music_intro` 계약상 CLOSED라 그동안 들어온 채팅·사연은 HELD로 두었다가 곡이 끝나면 다시 라우팅한다.
 - **신청곡** — 전용 폼(곡 제목·아티스트·링크·한마디)으로 받고, 링크가 없으면 백엔드가 YouTube 검색 결과 중 청취자가 고르게 한다. 백엔드가 곡 정보로 풀어 `request.arrived`의 `track`에, 한마디는 `body`에 싣는다 ([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 3.4절 — v2에서 `kind: "song_request"`, 10장). 신청곡은 `music_intro`의 FEATURE 입력이다 — 백엔드가 고른 다음 곡이 신청곡이면 신청자 닉네임과 한마디를 소재로 넣는다(반영 ③단계).
 - **BGM과 더킹** (결정 2026-10-08) — MVP는 멘트 밑에 별도 BGM을 깔고 DJ가 말할 때만 줄이는 방식만 한다. 곡과 멘트는 겹치지 않으므로 엔진 변경은 없고, 믹싱은 백엔드가 한다. 실제 곡 위에 겹쳐 말하기(talk-over)는 MVP 이후로 미룬다 ([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 3.6절, **[확인 14]**).
@@ -315,71 +317,66 @@ HTTP API 방식(백엔드 FastAPI에 POST)도 가능하나, 백엔드→엔진 �
 >
 > 다만 **푸시로 감당이 안 되는 조회 5개**(`/health`, 전역 상태, 결정 로그, 곡 카탈로그 2개)는 엔진이 GET 전용 REST로 연다. *(2026-10-08 갱신: 곡 카탈로그 2개는 YouTube 전환으로 없앴고, 방 생성 화면용 persona 초안 생성 POST 2개를 추가했다 — 계약 6장.)* 결정 로그는 실측 초당 1.2~2.1건이라 스트림에 실으면 세그먼트 보존 구간을 깎아먹고, `ScheduleContext` 스키마가 실험 중 계속 바뀌어 계약에 묶기 어렵다. 곡 카탈로그는 정적 데이터라 푸시 대상이 아니다. 엔진이 포트를 여는 범위는 여기까지이며, 생산자 역할 자체는 그대로다.
 >
-> 스트림·envelope·전달 보장·오디오 파일 규칙, 하트비트 페이로드, 조회 REST 목록, 백엔드 파트 API 표와의 매핑은 [ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md)에 정리했다 (2026-10-08 미결 사항 확정 — 흐름과 `station.created`는 엔진 구현 완료, 하트비트·REST·곡·사연 이벤트는 미구현).
+> 스트림·envelope·전달 보장·오디오 파일 규칙, 하트비트 페이로드, 조회 REST 목록, 백엔드 파트 API 표와의 매핑은 [ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md)에 정리했다 (2026-10-08 미결 사항 확정 — 하트비트 `engine.health`만 미구현).
 
 ---
 
 ## 7. 계측 (실험 데이터의 원천)
 
-- 엔진 로컬 SQLite(`engine_metrics.sqlite`)에 기록. 테이블 초안 (v0.5 — 코너 재설계 반영):
+- 엔진 로컬 SQLite(`engine_metrics.sqlite`)에 기록. 주요 테이블 (전체 정의는 `telemetry.py`):
   - `generation_log`: job id, corner_type, step, `input_refs`, 각 파이프라인 단계의 시작/종료 시각, 토큰 수, 결과(ok/reject/fail/quote_missing)
-  - `input_log` (기존 `request_log` 확장): 입력 id, 종류, `requester_ref`, 상태 전이 시각 전부(RECEIVED~REFLECTED/EXPIRED/REJECTED), 도달한 반영 단계. **L_ui·L_reflect·`quote_age` 계산과 RQ-A의 (a)/(b)/(c) 집단 분류의 원천**
+  - `input_log` : 입력 id, 종류, `requester_ref`, 상태 전이 시각 전부(RECEIVED~REFLECTED/EXPIRED/REJECTED), 도달한 반영 단계. **L_ui·L_reflect·`quote_age` 계산과 RQ-A의 (a)/(b)/(c) 집단 분류의 원천**
   - `selection_log` (신설, 기존 `decision_log`의 정책 결정 역할 대체): 선별 시점, 코너·단계, 선별 기준(실험 조건), 후보 입력별 점수, 선택·제외·만료 결과, 당시 `Thread.topic`·`keywords`. **고르지 않은 것도 기록한다** — (b) 집단이 왜 빠졌는지의 근거다
   - `corner_log` (신설): 코너 진입·종료 시각, 실제 소요, 단계 수, 건너뛴 이유. 클락 수치 보정과 Q-03(코너 전환) 지표의 원천
   - `aggregate_log` (신설): 집계 언급·예고 이벤트 — 개인 반영으로 세지 않는다(RQ-A 보조 조건)
   - `decision_log`: 편성 관리자의 버퍼 판단(생성/대기/filler) 스냅샷. 엔진 REST 결정 로그 조회(계약 6.1절)가 이 테이블을 읽는다
+  - 그 밖: `request_log`·`station_log`(백엔드와 주고받은 상태), `reflection_log`(반영 확정), `quote_log`(인용 누락), `steer_log`(화제 전환), `story_judge_log`(사연 판정), `topic_plan_log`·`talk_bank_log`·`topic_facts_log`(이야기 갈래와 출처), `aired_log`(송출된 대본), `subjective_log`(뉴스 주관 표현), `event_log`(엔진 패널)
 - 백엔드·프론트 계측과의 조인 키는 `segment_id`/`request_id`(입력 id). 시계는 서버 시각 기준(엔진·백엔드 동일 머신 전제면 문제없음).
 - `topic_match`는 인용 세그먼트의 재생 시작 시각(`segment.started`)과 그 시각의 `Thread` 상태를 대조해 사후 계산한다 — 판정 기준은 `[미정]`.
 - 재생 시각은 모두 **서버 방송 시간 기준이고 세그먼트 단위**다. 인용 구절이 세그먼트 중간에 있어도 세그먼트 시작 시각을 쓰므로 `quote_age`는 그만큼 작게 잡힌다([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 10.6절).
 
 ---
 
-## 8. 디렉토리 구조 (목표)
-
-v0.4 구조에서 바뀌는 부분 위주로 적는다. `[신설]`·`[재작성]`·`[대체]` 표시가 없는 것은 그대로다.
+## 8. 디렉토리 구조
 
 ```
 apps/engine/
-├── pyproject.toml
-├── README.md
 ├── config/
-│   ├── station.example.yaml     # 로컬 실행용 스테이션 설정 (운영에서는 station.created)
-│   ├── formats/                 # [신설] music.yaml · talk.yaml · news.yaml — CornerSpec, 클락 틀, 참여 강도 프리셋
-│   ├── experiments/             # [신설] 실험용 방 프리셋 (선별 기준·W·결합 방식)
-│   ├── personas/                # 비교용 persona 프리셋
-│   ├── eval_cases.yaml          # 평가 시나리오
-│   └── safety_rules.yaml        # L0/L2 룰 (뉴스 주관 표현 규칙 추가)
+│   ├── station.example.yaml     # 스테이션·파이프라인 설정. 운영 엔진도 이 파일을 읽고 방 정보만 station.created로 받는다
+│   ├── formats/                 # music · talk · news — CornerSpec, 클락 틀, 참여 강도 프리셋
+│   ├── chat_rules.yaml          # 채팅 분류·선별 수치와 표현 목록
+│   ├── safety_rules.yaml        # L0/L2 룰, 뉴스 주관 표현 규칙
+│   ├── news_feeds.yaml          # 뉴스 RSS 피드
+│   ├── personas/                # persona 프리셋
+│   ├── talk_bank/               # 이야깃거리 데이터셋 (talk_bank_eval은 검색 평가셋)
+│   ├── scenarios/, listeners.yaml   # 시나리오 실행기 입력과 가상 청취자
+│   └── eval_cases*.yaml, judge_rubric.yaml   # 대본 평가 사례와 심사 기준
 ├── src/onair_engine/
-│   ├── main.py                  # 엔트리포인트: 설정 로드 → StationEngine 기동
-│   ├── manager.py               # EngineManager: station.created/closed에 따른 StationEngine 수명주기
-│   ├── engine.py                # StationEngine: 컴포넌트 조립, 수명 관리
-│   ├── domain.py                # Segment, ListenerInput, GenerationJob 등 모델
-│   ├── format/                  # [신설]
-│   │   ├── spec.py              #   StationFormat, CornerSpec, StepSpec, Contract (Pydantic)
-│   │   ├── loader.py            #   config/formats/*.yaml 로드·검증
-│   │   └── clock.py             #   ClockBuilder — [대체] scheduler/running_order.py
-│   ├── corners/                 # [재작성] 코너 = CornerSpec + 단계별 프롬프트 빌더
-│   │   ├── run.py               #   CornerRun (상태 머신), Thread
-│   │   └── steps/               #   단계 유형별 프롬프트·소재 구성
-│   ├── inputs/                  # [신설]
-│   │   ├── router.py            #   InputRouter
-│   │   ├── pool.py              #   QuotePool, Inbox, Held
-│   │   ├── selector.py          #   QuoteSelector — 실험 조작 지점
-│   │   └── state.py             #   입력 상태 머신
-│   ├── glue.py                  # [대체] GlueBank — 기존 ack.py
-│   ├── scheduler/scheduler.py   # [재작성] 메인 루프: 버퍼 관리 + CornerRun.next_job 호출. 정책 분기와 policies/ 제거
-│   ├── pipeline/
-│   │   ├── pipeline.py          # 단계 조립·실행 (인용 검사 단계 추가)
-│   │   ├── llm.py               # LlmClient 프로토콜 + provider/더미 어댑터
-│   │   ├── tts.py               # TtsClient 프로토콜 + provider/더미 어댑터
-│   │   └── safety.py            # L0/L2 검사기 (L1은 프롬프트 구성에 내장)
-│   ├── personas.py              # persona 초안 생성 (PersonaDrafter)
-│   ├── sources/rss.py           # 소스 수집기 (분야별)
-│   ├── catalog.py               # 로컬 개발·테스트용 더미 곡 목록 (곡 선정은 백엔드 — 4.8절)
-│   ├── eval/                    # 대본 품질 평가 (python -m onair_engine.eval)
+│   ├── main.py                  # 엔트리포인트
+│   ├── manager.py               # EngineManager: StationEngine 수명주기, 스테이션 이벤트 라우팅
+│   ├── engine.py                # StationEngine: 컴포넌트 조립
+│   ├── domain.py                # 데이터 모델, 입력 상태
+│   ├── format/                  # spec(CornerSpec·StepSpec), loader, clock
+│   ├── corners/                 # base(시스템 프롬프트), steps(단계별 프롬프트), run(CornerRun·Thread)
+│   ├── inputs/                  # 입력 라우팅·풀·선별
+│   │   ├── router · pool · inbox · stories       #   입력 배정과 종류별 저장소
+│   │   ├── classify · chat_tone · rules          #   채팅 유형·성격 판정
+│   │   ├── selector · on_air · callbacks · aggregate   #   선별, 송출 기준 앵커, 다시 꺼내기, 집계 언급
+│   │   ├── topic_plan · talk_bank · topic_facts · topic_usage   #   이야기 갈래와 소재
+│   │   ├── song_picks · song_fit                 #   DJ 선곡, 신청곡 판정
+│   │   └── story_judge · dilemmas · votes        #   사연 관련도, 투표 코너
+│   ├── scheduler/scheduler.py   # 메인 루프: 버퍼 관리 + CornerRun 진행
+│   ├── pipeline/                # llm, tts, safety, normalize, repeats(되풀이 표현), embed, pipeline(단계 조립)
+│   ├── glue.py                  # GlueBank — 코너 콜·마무리 사전 렌더
+│   ├── personas.py              # persona 초안 생성
+│   ├── sources/rss.py           # 뉴스 수집기
+│   ├── bank.py                  # 이야깃거리 데이터셋 만들기·색인
+│   ├── catalog.py               # 로컬 개발·테스트용 더미 곡 목록
 │   ├── api.py                   # 엔진 REST (계약 6장)
-│   ├── transport.py             # Redis 어댑터: 이벤트 수신/발행, 세그먼트 제출 (v2 이벤트 추가)
-│   └── telemetry.py             # SQLite 계측 기록 (7장 테이블)
+│   ├── transport.py             # stdout·http·Redis 어댑터
+│   ├── telemetry.py, report.py  # SQLite 계측, 방송 지표 리포트
+│   ├── eval/                    # 대본 평가, 심사 AI, 전후 비교
+│   └── scenario/                # 시나리오 반복 실행과 비교
 └── tests/
 ```
 
@@ -423,7 +420,7 @@ apps/engine/
 | 12 | ~~코너별 편성 정책 대응표 — 어떤 코너에 어떤 정책을 둘지, 평가 조건 수~~ | 연구 설계(8장) | **무효 (2026-10-12)** — 반영 모드가 코너 계약에 고정되어 대응표가 필요 없다. 연구 설계는 RQ-A·RQ-B([CORNER_DESIGN.md](CORNER_DESIGN.md) 10절) |
 | 13 | ~~게시판 사연의 범위와 선곡 투표의 진행 시점~~ | 백엔드 파트 | **결정 (2026-10-08)** — 전체 게시판에서 방송 주제로 백엔드가 후보를 추리고, 한 번 읽힌 사연은 다른 방 후보에서 뺀다. 투표 안내는 종료 15분 전 ([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 3.5절) |
 | 14 | ~~더킹 방식 — 별도 BGM인지, 곡 위에 겹쳐 말하기인지~~ | 백엔드 파트 | **결정 (2026-10-08)** — MVP는 멘트 밑 별도 BGM + 더킹(백엔드 믹싱, 엔진 변경 없음). 곡 위에 겹쳐 말하기는 MVP 이후 ([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 3.6절) |
-| 15 | 계약 v2 개정안 합의 — 특히 지연 결합용 GENERATED 구간 삽입. 재생 시작 통보는 `segment.started` 신설로 정리(PR #99 백엔드 리뷰) | 백엔드 파트 | [ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 10장 제안대로. 합의 전까지 엔진은 v1을 유지한다 |
+| 15 | ~~계약 v2 개정안 합의~~ **전환 완료 (2026-11-15, #157)** — 재생 시작 통보는 `segment.started` 신설로 정리(PR #99 백엔드 리뷰). 지연 결합용 GENERATED 구간 삽입은 미구현 | 백엔드 파트 | [ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 10장 |
 
 ---
 

@@ -1,87 +1,76 @@
 # onAIr
 
-26-2 AI DJ 라이브 라디오 캡스톤 프로젝트입니다. 생성 지연이 가변적인 환경에서 공유 라이브 스트림의 연속성과 청취자 요청 반응성 사이의 상충을 다룹니다.
+26-2 AI DJ 라이브 라디오 캡스톤 프로젝트입니다. 호스트가 DJ를 고르면 AI가 대본과 음성을 만들어 방송하고, 청취자는 같은 방송을 함께 들으며 채팅·사연·신청곡으로 참여합니다. 생성 지연이 일정하지 않은 환경에서 방송이 끊기지 않는 것과 청취자 요청에 빨리 반응하는 것 사이의 상충을 다룹니다.
 
-## 저장소 구조
+방송 주소: https://onair-radio.live
+
+## 구성
 
 ```
-onAIr/
-├── apps/
-│   ├── backend/
-│   ├── engine/
-│   └── frontend/
-├── packages/
-└── docs/
+프론트엔드 ── REST · 웹소켓 · HLS ──> 백엔드 ── Redis Streams · REST ──> 엔진 ──> LLM · TTS
+                                       │
+                                       └── Lavalink (YouTube 음원)
 ```
 
-## 시작하기
+| 경로 | 내용 | 안내 |
+| --- | --- | --- |
+| `apps/frontend` | 청취·방송 만들기·게시판 화면 (Vite, React 19, TypeScript, Tailwind CSS v4) | [README](apps/frontend/README.md) |
+| `apps/backend` | API, 방송 대기열, FFmpeg HLS 송출, 신청곡 (Python 3.12, FastAPI, Redis) | [README](apps/backend/README.md) |
+| `apps/engine` | 편성, 대본·음성 생성, 안전 검사 (Python 3.12, asyncio) | [README](apps/engine/README.md) |
+| `packages/onair_schema` | 백엔드와 엔진이 같이 쓰는 스키마 | [README](packages/README.md) |
+| `deploy`, `deploy.sh` | VM 배포 스크립트, systemd, Caddy | [README](deploy/README.md) |
+| `infra/lavalink` | Lavalink 설정 예시와 서비스 파일 | [운영 가이드](docs/BACKEND_LAVALINK.md) |
+| `docs` | 설계와 계약 문서 | [아래 목록](#문서) |
 
-### 로컬 개발·수동 테스트 기본 포트
+## 로컬 실행
+
+필요한 것: Python 3.12 이상, Node.js 20(`.nvmrc`), Docker, FFmpeg. 신청곡과 DJ 선곡까지 쓰려면 Lavalink도 필요합니다.
+
+1. 저장소 루트에서 Redis를 켭니다: `docker compose up -d redis`
+2. [백엔드](apps/backend/README.md#실행), [엔진](apps/engine/README.md#시작하기), [프론트엔드](apps/frontend/README.md#실행)를 각각 실행합니다.
+
+API 키 없이 흐름만 볼 때는 엔진을 더미 LLM·TTS로 실행합니다. 더미 TTS는 무음입니다.
+
+### 기본 포트
 
 | 서비스 | 주소 / 포트 |
 | --- | --- |
-| 백엔드 REST·HLS | `http://127.0.0.1:3000` |
+| 백엔드 REST·웹소켓·HLS | `http://127.0.0.1:3000` |
 | 프론트엔드 개발 서버 | `http://127.0.0.1:18080` |
 | 엔진 REST | `http://127.0.0.1:8100` |
 | Lavalink (로컬 실행 또는 SSH 터널) | `http://127.0.0.1:2333` |
 | Redis | `127.0.0.1:6379` |
 
-직접 개발하거나 수동으로 테스트할 때는 이 포트를 사용합니다.
-백엔드 `.env`의 `PORT=3000`, 프론트 `.env` 또는 `.env.local`의
-`VITE_API_BASE_URL=http://127.0.0.1:3000`을 맞춥니다. 개인 설정 파일은 Git에 포함하지 않습니다.
-`.env.local`이나 PowerShell의 `$env:PORT`, `$env:VITE_API_BASE_URL`이 다른 값이면
-예시 파일보다 우선할 수 있으므로 함께 확인하세요. 설정 변경 후 백엔드·프론트를 재시작합니다.
-프론트는 포트가 사용 중이면 다른 번호로 자동 이동하지 않고 실행을 중단합니다.
-
-자동 통합 테스트가 임시 서버에 빈 포트를 배정하는 것은 예외입니다.
-테스트용 포트를 위 기본 포트로 고정하지 않습니다. 배포 사이트는 HTTPS 주소를 사용하며
-로컬 개발 서버 포트와 구분합니다.
-
-프론트엔드:
-
-```bash
-cd apps/frontend
-npm install
-cp .env.example .env
-npm run dev
-```
-
-`.env`에 `VITE_API_BASE_URL`(백엔드, 웹소켓 주소도 여기서 만듦)과 `VITE_HLS_URL`(HLS 스트림)을 채워주세요.
-
-백엔드 (FastAPI 전환 1단계):
-
-Python 3.12 이상이 필요합니다. 실행 방법은 [백엔드 README](apps/backend/README.md)를 참고하세요.
-FastAPI는 health, 요청 큐, 방송 상태 및 스케줄러 API를 제공하며 기본 포트는 `3000`입니다.
-기존 Node 백엔드를 Python으로 이식했습니다. Redis/HLS는 후속 단계입니다.
-
-전환 범위와 Redis/HLS 후속 단계는 [전환 계획](docs/BACKEND_MIGRATION.md)에 정리했습니다.
+각 앱의 `.env.example`을 `.env`로 복사해 씁니다. `.env`는 Git에 넣지 않습니다.
+셸 환경변수(`$env:PORT` 등)와 프론트의 `.env.local`은 `.env`보다 우선하므로, 포트가 다르면 함께 확인합니다.
+자동 통합 테스트는 빈 포트를 임시로 씁니다.
 
 ## 커밋 전 체크
 
-`apps/frontend` 안에서:
+저장소에 CI가 없어 바꾼 파트의 검사를 로컬에서 돌립니다.
 
-```bash
-npm run lint
-npm run typecheck
-npm run build
-```
+| 파트 | 명령 |
+| --- | --- |
+| `apps/frontend` | `npm run lint`, `npm run typecheck`, `npm run build`, `node --test scripts/*.test.mjs` |
+| `apps/backend` | [테스트](apps/backend/README.md#테스트) 참고 |
+| `apps/engine` | `pytest`, `ruff check .` |
+| `packages/onair_schema` | `pytest packages/onair_schema` (저장소 루트에서) |
 
-브랜치, 커밋, PR 규칙은 [docs/CONVENTIONS.md](docs/CONVENTIONS.md)를 참고하세요.
+브랜치, 커밋, PR 규칙은 [docs/CONVENTIONS.md](docs/CONVENTIONS.md)에 있습니다.
 
-## apps/engine
+## 문서
 
-- 대본 엔진 (Python 3.12 + asyncio) — 편성 관리자, LLM/TTS 생성 파이프라인, 안전 계층
-- 설계 문서: [docs/ENGINE_ARCHITECTURE.md](docs/ENGINE_ARCHITECTURE.md), 실행 방법: [apps/engine/README.md](apps/engine/README.md)
-
-## apps/frontend
-
-- 스택: Vite + React 19 + TypeScript + Tailwind CSS v4 (React Router, Zustand, TanStack Query, hls.js, idb, recharts는 의존성만 추가된 상태, 아직 미사용)
-- 현재는 부트스트랩 뼈대(`app/App.tsx`, `main.tsx`, `index.css`)만 있고, 기능 폴더는 앞으로 채워나갈 자리로 비워뒀습니다:
-  - `routes/{listen,experiment,admin}/` - 화면별 페이지 (예정)
-  - `player/` - HLS 재생 훅 (예정)
-  - `realtime/` - 방송 실시간 알림 웹소켓 클라이언트와 연결 상태 스토어
-  - `interaction/` - 채팅/음성 요청 입력 (예정)
-  - `telemetry/` - 지연 계측 (예정)
-  - `experiment/` - 실험 그룹/설문 (예정)
-  - `shared/` - 백엔드와 공유하는 타입 및 REST API 클라이언트 (예정)
-- HLS 스트림(`VITE_HLS_URL`)과 REST/WS API(`VITE_API_BASE_URL`)는 서로 다른 서버에서 제공될 수 있으므로 환경변수를 분리해서 관리합니다.
+| 문서 | 내용 |
+| --- | --- |
+| [PROJECT_PLAN](docs/PROJECT_PLAN.md) | 기획서 |
+| [CORNER_DESIGN](docs/CORNER_DESIGN.md) | 코너 편성과 청취자 입력 반영 설계 |
+| [ENGINE_ARCHITECTURE](docs/ENGINE_ARCHITECTURE.md) | 엔진 구조 |
+| [ENGINE_REDIS_CONTRACT](docs/ENGINE_REDIS_CONTRACT.md) | 엔진과 백엔드 사이의 이벤트·REST 계약 |
+| [persona](docs/persona.md), [context-memory](docs/context-memory.md) | DJ 페르소나와 방송 기억 설계 |
+| [ENGINE_TUNING](docs/ENGINE_TUNING.md), [ENGINE_TUNING_LOG](docs/ENGINE_TUNING_LOG.md) | 엔진 튜닝 절차와 실험 기록 |
+| [BACKEND_STATION_CREATION](docs/BACKEND_STATION_CREATION.md) | 방송 생성과 종료, 내 DJ |
+| [BACKEND_MULTI_STATION](docs/BACKEND_MULTI_STATION.md) | 다중 방송 구조와 용량 측정 |
+| [BACKEND_BROADCAST_RUNTIME](docs/BACKEND_BROADCAST_RUNTIME.md) | 송출, 웹소켓 알림, 자막, 장애 복구 |
+| [BACKEND_TRACK_EVENTS](docs/BACKEND_TRACK_EVENTS.md) | 곡 이벤트, 곡 소개, DJ 선곡 |
+| [BACKEND_LAVALINK](docs/BACKEND_LAVALINK.md) | YouTube 음원 받기 운영 |
+| [DEMO_SCENARIO](docs/DEMO_SCENARIO.md) | 발표 데모 진행 순서 |

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 import uuid
-import hashlib
 from pydantic import ValidationError
 
 import httpx

@@ -10,8 +10,6 @@ import unittest
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler
 
-from app.scheduler import decide_next_segment
-
 
 class BackendTests(unittest.TestCase):
     @classmethod
@@ -25,8 +23,7 @@ class BackendTests(unittest.TestCase):
             [sys.executable, "-m", "app"], cwd=Path(__file__).resolve().parents[1],
             env=dict(os.environ, HOST="127.0.0.1", PORT=str(port),
                      ONAIR_STATION_ID="st_api_test", ONAIR_HLS_ENABLED="0",
-                     ONAIR_REDIS_URL="redis://127.0.0.1:1/0",
-                     STREAM_BUFFER_TARGET_SECONDS="45", REQUEST_RESPONSE_WINDOW_SECONDS="90"),
+                     ONAIR_REDIS_URL="redis://127.0.0.1:1/0"),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cls.addClassCleanup(cls.stop_server)
         for _ in range(100):
@@ -54,7 +51,7 @@ class BackendTests(unittest.TestCase):
         with response:
             return response.status, json.load(response)
 
-    def test_request_and_policy_flow(self):
+    def test_request_flow_without_redis(self):
         self.assertEqual(self.call("/health"), (200, {"ok": True, "service": "onAIr backend"}))
         self.assertEqual(self.call("/api/requests")[0], 404)  # 방송 ID 없는 옛 경로는 지웠다 (다중 방송 7단계)
         self.assertEqual(self.call("/api/stations/st_api_test/requests")[0], 401)
@@ -64,12 +61,9 @@ class BackendTests(unittest.TestCase):
         self.assertIsNone(result["stationFormat"])
         self.assertIsNone(result["pendingRequestCount"])
         self.assertFalse(result["requestStatsAvailable"])
-        self.assertEqual(self.call("/api/scheduler/tick", {})[0], 503)
         self.assertEqual(self.call("/api/stations/st_api_test/requests", {"prompt": "노래 부탁해요"})[0], 401)
 
-    def test_invalid_inputs_and_absent_ingestion(self):
-        for body in [{"bufferSeconds": -1}, {"bufferSeconds": "NaN"}, {"bufferTargetSeconds": 0}]:
-            self.assertEqual(self.call("/api/scheduler/tick", body)[0], 422)
+    def test_absent_segment_ingestion(self):
         self.assertEqual(self.call("/api/segments", {})[0], 404)
 
     def test_playback_fragment_validation(self):
@@ -93,7 +87,7 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             self.assertEqual(response.headers["Access-Control-Allow-Origin"], "*")
         self.assertEqual(set(self.call("/openapi.json")[1]["paths"]),
-                         {"/health", "/health/redis", "/api/scheduler/tick", "/hls/{station_id}/{filename}",
+                         {"/health", "/health/redis", "/hls/{station_id}/{filename}",
                           "/api/auth/signup", "/api/auth/login", "/api/auth/me",
                           "/api/auth/guest", "/api/auth/admin", "/api/auth/logout",
                           "/api/account", "/api/account/name", "/api/account/password",
@@ -126,15 +120,3 @@ class BackendTests(unittest.TestCase):
                           "/api/stations/{station_id}/votes/current", "/api/stations/{station_id}/votes/{vote_id}",
                           "/api/stations/{station_id}/skip", "/api/stations/{station_id}/captions",
                           "/api/me/personas", "/api/me/personas/{preset_id}"})
-
-    def test_urgent_request_and_unsafe_buffer(self):
-        args = dict(buffer_seconds=40, estimated_generation_seconds=30,
-                    oldest_request_age_seconds=80, pending_request_count=1,
-                    buffer_target_seconds=45, response_window_seconds=90)
-        decision = decide_next_segment(**args)
-        self.assertEqual(decision["action"], "serve_request")
-        self.assertEqual(decision["metrics"], {"priority": 1, "underrunRisk": 0.75,
-                                             "bufferDeficit": 0.11, "requestPressure": 0.89})
-        self.assertEqual(decide_next_segment(**{**args, "buffer_seconds": 5})["action"], "build_buffer")
-        self.assertEqual(decide_next_segment(**{**args, "buffer_seconds": 0.5,
-            "estimated_generation_seconds": 0, "buffer_target_seconds": 1})["action"], "build_buffer")

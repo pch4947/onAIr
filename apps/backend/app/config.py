@@ -13,8 +13,6 @@ from dotenv import load_dotenv
 class Settings:
     host: str
     port: int
-    buffer_target_seconds: float = 45
-    response_window_seconds: float = 90
     redis_url: str = "redis://127.0.0.1:6379/0"
     hls_enabled: bool = False
     hls_dir: Path = Path(__file__).resolve().parents[1] / "var" / "hls"
@@ -48,7 +46,7 @@ class Settings:
 
     @property
     def channel_ids(self) -> tuple[str, ...]:
-        """방송 채널 목록. 첫 번째가 방송 ID 없는 기존 경로가 쓰는 기본 채널이다."""
+        """방송 채널 목록. 첫 번째가 기본 채널이다."""
         return self.station_ids or (self.station_id,)
 
 
@@ -123,8 +121,6 @@ def load_settings() -> Settings:
                     hls_segment_seconds=hls_segment_seconds(),
                     broadcast_delay_seconds=positive_seconds("ONAIR_BROADCAST_DELAY_SECONDS", str(Settings.broadcast_delay_seconds)),
                     skip_wait_seconds=positive_seconds("ONAIR_SKIP_WAIT_SECONDS", str(Settings.skip_wait_seconds)),
-                    buffer_target_seconds=positive_seconds("STREAM_BUFFER_TARGET_SECONDS", "45"),
-                    response_window_seconds=positive_seconds("REQUEST_RESPONSE_WINDOW_SECONDS", "90"),
                     redis_url=os.environ.get("ONAIR_REDIS_URL") or os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0"),
                     station_id=station_id, station_ids=station_ids, audio_dir=audio_dir.resolve(),
                     hls_enabled=os.environ.get("ONAIR_HLS_ENABLED", "1") == "1",

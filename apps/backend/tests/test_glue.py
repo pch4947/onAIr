@@ -1,5 +1,4 @@
 """Glue is ordered narration, never listener-request completion."""
-import asyncio
 import json
 import os
 from pathlib import Path
