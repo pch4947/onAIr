@@ -23,6 +23,19 @@ if meta.source ~= 'first' and (not nextid or (meta.source ~= 'playlist' and meta
  redis.call('XADD', KEYS[7], '*', 'type', 'track.queued', 'contract_version', '1',
   'event_id', 'evt_track_' .. ARGV[1], 'station_id', ARGV[6], 'at', ARGV[7], 'payload', ARGV[5])
 end
+-- DJ가 골라 둔 곡을 청취자가 신청하면 신청곡만 남긴다 — 둘 다 두면 같은 곡이 두 번 나간다.
+-- 이미 소개했거나(frozen) 나가는 중인(playing) DJ 선곡은 빼지 않는다
+if meta.source ~= 'playlist' and meta.source ~= 'dj' and meta.source ~= 'first' then
+ local frozen = redis.call('HGET', KEYS[6], 'frozen')
+ local playing = redis.call('HGET', KEYS[6], 'playing')
+ for _, id in ipairs(redis.call('LRANGE', KEYS[3], 0, -1)) do
+  local raw = id ~= ARGV[1] and id ~= frozen and id ~= playing and redis.call('HGET', KEYS[5], id)
+  local other = raw and cjson.decode(raw)
+  if other and other.source == 'dj' and other.track.track_ref == meta.track.track_ref then
+   redis.call('LREM', KEYS[3], 0, id)
+  end
+ end
+end
 """
 
 START = """
