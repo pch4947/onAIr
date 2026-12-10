@@ -55,6 +55,11 @@ class QuoteSelector:
             return "quiet"
         return "flood" if arrivals >= self.flood_threshold else "normal"
 
+    def any_eligible(self, items: Iterable[ListenerRequest], *, arrivals: int) -> bool:
+        """고를 수 있는 글이 하나라도 있다 — select가 아무것도 고르지 않을지 미리 본다."""
+        situation = self.situation(arrivals)
+        return any(self._eligible(req, situation) for req in items)
+
     def select(self, items: Iterable[ListenerRequest], *, limit: int, arrivals: int,
                last_requester: str | None, topic_words: frozenset[str]) -> Selection:
         situation = self.situation(arrivals)

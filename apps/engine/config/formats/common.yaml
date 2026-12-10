@@ -14,11 +14,12 @@
 #   casual      반말 DJ가 쓰는 같은 문구 — 위 문구(존댓말)와 같은 키를 다 적는다 (#457)
 #   requires    진입 조건 (항목 출처별 최소 개수). 못 채우면 fallback 코너, 없으면 건너뛴다
 # 수치는 전부 [예시] — M3에서 단계 길이를 실측한 뒤 조정한다 (CORNER_DESIGN U5)
+# high는 인용 간격을 두지 않는다 — 채팅이 오면 다음 멘트가 받는다. 30초일 때는 한 멘트씩 걸러 받았다 (#460)
 
 intensity:
   low:  {quote_limit: 1, quote_gap_sec: 120, steer_limit: 0, question: false, text_count: 3}
   mid:  {quote_limit: 1, quote_gap_sec: 60,  steer_limit: 1, question: true,  text_count: 4}
-  high: {quote_limit: 2, quote_gap_sec: 30,  steer_limit: 2, question: true,  text_count: 5}
+  high: {quote_limit: 2, quote_gap_sec: 0,   steer_limit: 2, question: true,  text_count: 5}
 
 corners:
   opening:

@@ -85,7 +85,7 @@ _BACKEND_REPORT_TTL_SEC = 30.0
 _MAX_EMPTY_CORNERS = 20
 _NO_MATERIAL_SLEEP_SEC = 3.0
 _WAIT = object()  # _next_planned: 낼 수 있는 단계가 지금은 없다
-_PENDING = object()  # _next_planned: 지금 코너가 투표 결과를 기다린다 — 곧 다시 본다
+_PENDING = object()  # _next_planned: 지금 코너가 기다린다(투표 결과, 곡 소개 전 채팅) — 곧 다시 본다
 _TRACK_WAIT = object()  # _next_planned: 곡 단계가 곡을 기다린다. 남은 멘트가 넉넉하다 — 곧 다시 본다
 # 마지막 곡을 기다리는 동안 (StepSpec.wait_sec). 남은 멘트가 이보다 적으면 한 멘트 더 잇는다 — 만드는 데 5~15초 걸린다
 _WAIT_TALK_BUFFER_SEC = 12.0
@@ -307,6 +307,7 @@ class Scheduler:
                                      GenerationJob | None]] = {}
         self._seq_run: dict[int, CornerRun] = {}  # 순번 → 그것을 편성한 코너 (코너 예산 — #220)
         self._deferred: PlannedStep | None = None  # 만들 때를 기다리는 곡 소개 (#239)
+        self._plan_ctx: ScheduleContext | None = None  # 다음 단계를 정하는 동안의 스냅샷 — 이야기 단계를 닫을지 본다 (#460)
         # 코너 변경 (#259) — 운영자가 고른 코너, 클락 대신 들어갈 코너
         self._jump: str | None = None
         self._forced: ClockEntry | None = None
@@ -663,13 +664,17 @@ class Scheduler:
                 continue
             # 투표 창이 열린 동안의 이야기는 그 멘트가 방송에 나갈 시각으로 창을 본다 (#279)
             self.sources.votes.queued_until = ctx.now + ctx.generated_buffer_sec
+            self._plan_ctx = ctx
             planned = self._deferred or self._next_planned(ctx)
+            self._plan_ctx = None
             if planned is None:  # 엔딩까지 편성을 마쳤다 — 남은 생성이 끝나면 종료
                 self.telemetry.log_decision(ctx, Decision(action="idle"))
                 break
-            if planned is _PENDING:  # 투표 창이 닫히길 기다린다 (#279) — 그동안 만든 멘트가 방송을 잇는다
+            # 투표 창이 닫히길(#279), 또는 곡 소개 전에 채팅을 기다린다(#460) — 그동안 만든 멘트가 방송을 잇는다
+            if planned is _PENDING:
+                step = self._run.spec.steps[self._run.step_index].kind if self._run else None
                 self.telemetry.log_decision(ctx, Decision(action="wait", corner_type=self.current_corner,
-                                                          step="game_reveal"))
+                                                          step=step))
                 await asyncio.sleep(_IDLE_SLEEP_SEC)
                 continue
             if planned is _TRACK_WAIT:  # 마지막 곡을 기다린다 — 그동안 만든 멘트가 방송을 잇는다
@@ -722,10 +727,12 @@ class Scheduler:
         """
         if planned.step.kind != "music_intro":
             return False
+        return ctx.generated_buffer_sec > self._song_intro_lead(ctx)
+
+    def _song_intro_lead(self, ctx: ScheduleContext) -> float:
+        """곡 소개를 만들기 시작하는 남은 분량(초)."""
         lead = self.target_buffer_sec * _SONG_INTRO_LEAD_RATIO
-        if ctx.inflight_generations:
-            lead /= 2
-        return ctx.generated_buffer_sec > lead
+        return lead / 2 if ctx.inflight_generations else lead
 
     def _refresh_track(self, planned: PlannedStep) -> None:
         """기다리는 동안 새 곡(신청곡)이 알려졌으면 그 곡을 소개한다 — 백엔드는 새 곡을 튼다."""
@@ -1365,15 +1372,48 @@ class Scheduler:
         """이야기 단계의 소재 하나 — 인용할 채팅 → 다시 꺼낼 청취자 이야기 → 갈래의 말할 거리 (CORNER_DESIGN 7.7절).
 
         None이면 할 말이 떨어졌다 — 이야기 단계를 끝내고 다음 코너(곡)로 간다. 억지로 채우지 않는다.
-        한 번에 쓴 덩어리가 있으면 그 문단을 먼저 다 낸다. 그 사이에 온 채팅은 덩어리 바로 뒤에 인용한다.
+        PENDING이면 할 말은 없지만 곡 소개를 만들 때가 아직 아니다 — 그동안 채팅이 오면 받는다 (_holds_talk).
+        한 번에 쓴 덩어리가 있으면 그 문단을 차례로 낸다. 그 사이에 채팅이 오면 남은 문단을 버리고 채팅부터 받는다 —
+        남은 문단을 다 내고 받던 때는 방송 초반의 채팅이 1분 가까이 밀렸다 (#460).
         """
+        chat = self._quote_ready(run.spec.mode("chat"), "talk")
         if run.block is not None and run.block_next < run.block.parts:
-            run.block_next += 1
-            return {"source": "block", "block": run.block, "part": run.block_next - 1}
+            if not (chat and self._will_pick("talk")):
+                run.block_next += 1
+                return {"source": "block", "block": run.block, "part": run.block_next - 1}
+            self.pipeline.cut_block(run.block, run.block_next)
+            run.block_next = run.block.parts
         # 반응 분위기는 이야기 단계를 열지 않는다 — 곡 뒤 첫 멘트가 전한다 (_build_job)
-        if self._quote_ready(run.spec.mode("chat"), "talk"):
+        if chat:
             return {"source": "chat"}
-        return self._quiet_point(run)
+        point = self._quiet_point(run)
+        if point is None and self._holds_talk(run):
+            return PENDING
+        return point
+
+    def _holds_talk(self, run: CornerRun) -> bool:
+        """할 말이 떨어져도 곡 소개를 만들 때까지는 이야기 단계를 닫지 않는다 — 그 사이에 온 채팅을 곡 앞에서 받는다 (#460).
+
+        곡 구간으로 나눈 방송의 곡 소개는 채팅을 받지 않는다(7.7.3절). 곡 소개는 앞 멘트가 충분히 남았으면 늦게
+        만드는데(#239), 이야기 단계는 그보다 먼저 닫혀서 그 사이에 온 채팅이 곡 소개를 만들 때 만료됐다 —
+        말하는 동안 보낸 채팅 70건 중 46건이 만료됐다(시나리오, 참여 강도 높음).
+        다음 차례가 곡이 아니면 기다리지 않는다 — 곡 소개보다 오래 걸리는 멘트(문자 낭독 등)가 늦게 시작하면 무음이 난다.
+        """
+        ctx = self._plan_ctx
+        if (ctx is None or not self.segments or self._forced is not None
+                or not self._may_quote(run.spec.mode("chat"), "talk")
+                or ctx.remaining_sec <= self.clock.closing_sec()):
+            return False
+        upcoming = self.clock.upcoming(1)
+        if not upcoming or not self._plays_song(upcoming[0].corner) \
+                or not self.sources.satisfies(upcoming[0].corner, upcoming[0].label):
+            return False
+        return ctx.generated_buffer_sec > self._song_intro_lead(ctx)
+
+    def _will_pick(self, step_kind: str) -> bool:
+        """선별기가 고를 글이 있다 — 너무 긴 글처럼 고르지 않을 글만 있으면 덩어리를 끊지 않는다."""
+        return self.selector.any_eligible(self._candidates(step_kind),
+                                          arrivals=self.pool.recent_arrivals(time.time()))
 
     def _quiet_point(self, run: CornerRun | None) -> dict | None:
         """채팅 없이 말할 거리."""
