@@ -526,12 +526,29 @@ def split_block(raw: str, parts: int, *, keep_vocal: bool = False) -> list[str]:
     return texts
 
 
+# 멘트를 쓰는 때에는 다음 곡을 모른다. 사연이 "가요제 곡 하나 틀어 주세요"로 끝나자 DJ가 "냉면 들을게!"라고 했고,
+# 실제로는 대기열에 있던 다른 곡이 나갔다 (T-033). 틀 곡을 아는 곡 소개와 마지막 곡에는 붙이지 않는다
+NO_SONG_PROMISE_RULE = ("청취자의 글에 곡을 틀어 달라는 말이 있어도 어떤 곡을 틀겠다거나 이어서 나온다고 말하지 않는다. "
+                        "다음에 나갈 곡은 따로 정해진다.")
+# 아티스트 이야기를 한 뒤에 신청곡이 들어오면 백엔드는 신청곡을 먼저 튼다 — "다음은 프로미스나인 곡이야" 뒤에 키키가 나갔다
+SONG_CHANGED_RULE = ("바로 앞 멘트에서 아래 예고한 곡의 가수 이야기를 하며 그 곡이 이어진다고 했는데, 그사이 순서가 바뀌었다. "
+                     "첫 문장에서 다른 곡을 먼저 듣게 됐다고 짧게 알리고 이번 곡을 소개한다. 예고한 곡의 제목은 말하지 않는다.")
+PROMISED = "예고한 곡"
+
+
 def _artist_talk(m: Material) -> str:
     return ("다음에 나갈 곡의 아티스트나 장르에 대해 이야기하는 멘트를 3문장 이내로 작성하라. "
             "곡 제목은 아직 말하지 않는다.\n" + data_block(TRACK, track_line(m.items[0])))
 
 
 def _music_intro(m: Material) -> str:
+    text = _track_intro(m)
+    if promised := m.extra.get("promised"):
+        text += f"\n{SONG_CHANGED_RULE}\n" + data_block(PROMISED, track_line(promised))
+    return text
+
+
+def _track_intro(m: Material) -> str:
     assert m.track is not None
     # 곡 제목·아티스트는 외부 텍스트다 (YouTube 메타데이터, F-34)
     # 문장처럼 읽히는 제목은 말에 녹여 버린다 — "겨울을 걷는다"를 "윤딴딴의 겨울을 걷습니다"로 소개했다 (2026-11-15, #295)
@@ -583,7 +600,7 @@ def _song_back(m: Material) -> str:
 def _story(m: Material) -> str:
     story = m.items[0]
     return ("청취자 사연을 읽고 DJ의 이야기를 덧붙이는 멘트를 4문장 이내로 작성하라. "
-            "사연은 보낸 분의 닉네임과 함께 소개한다.\n"
+            f"사연은 보낸 분의 닉네임과 함께 소개한다. {NO_SONG_PROMISE_RULE}\n"
             + data_block(STORY, f"닉네임: {story.get('nickname', '익명')}\n{story['body']}"))
 
 
@@ -591,7 +608,7 @@ def _text_read(m: Material) -> str:
     msg = m.items[0]
     # 낭독이다 — 풀어 말하면 인용 검사(pipeline.quoted)에 걸려 되돌아간다 (CORNER_DESIGN 5.3절)
     return ("청취자가 보낸 짧은 문자를 닉네임과 함께 소개한다. 문자 내용은 고치거나 요약하지 말고 "
-            "그대로 읽은 뒤, 한두 문장으로 리액션하라.\n"
+            f"그대로 읽은 뒤, 한두 문장으로 리액션하라. {NO_SONG_PROMISE_RULE}\n"
             + data_block(STORY, f"닉네임: {msg.get('nickname', '익명')}\n{msg['body']}"))
 
 
@@ -619,7 +636,7 @@ def _text_long(m: Material) -> str:
             "이어서 사연의 첫 한두 문장을 고치거나 줄이지 말고 적힌 그대로 읽는다. "
             "그다음 나머지는 무슨 일이 있었고 보낸 분의 마음이 어떤지 핵심만 두 문장 안팎으로 간추려 전한다. "
             f"간추릴 때 사연에 없는 내용을 덧붙이거나 뜻을 바꾸지 않는다. {LONG_WHO_RULE} "
-            "끝으로 DJ의 이야기를 한두 문장 덧붙인다.\n"
+            f"끝으로 DJ의 이야기를 한두 문장 덧붙인다. {NO_SONG_PROMISE_RULE}\n"
             + data_block(STORY, f"닉네임: {msg.get('nickname', '익명')}\n{msg['body']}"))
 
 
@@ -876,6 +893,8 @@ def build_prompt(step: str, material: Material, profile: StationProfile, *,
             rule += f" {WITH_FEATURE_RULE}"
         if material.track and (len(quotes) > 1 or material.feature_ref):
             rule += f" {TRACK_LAST_RULE}"
+        if material.track is None and step != "artist_talk":
+            rule += f" {NO_SONG_PROMISE_RULE}"
         jokes = [i for i, q in enumerate(quotes, 1) if q.tone == TONE_JOKE]
         if jokes:
             which = "이 채팅은" if len(quotes) == 1 else ", ".join(f"{i}번째" for i in jokes) + " 채팅은"

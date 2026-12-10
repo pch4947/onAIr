@@ -2,7 +2,14 @@
 import asyncio
 from pathlib import Path
 
-from onair_engine.domain import GenerationJob, Material, Prompt, Script, StationProfile
+from onair_engine.domain import (
+    GenerationJob,
+    ListenerRequest,
+    Material,
+    Prompt,
+    Script,
+    StationProfile,
+)
 from onair_engine.pipeline.pipeline import SIGNATURE_GAP, GenerationPipeline
 from onair_engine.pipeline.repeats import WornPhrases, has_phrase
 from onair_engine.pipeline.safety import SafetyChecker
@@ -109,6 +116,18 @@ def test_no_turn_for_news_reading_or_personas_without_signature(tmp_path):
     other = _pipeline(tmp_path / "bare", bare, StationProfile(dj_name="새벽", tone="차분한 존댓말", concept="스터디"))
     _run(other, [_job(n) for n in range(SIGNATURE_GAP + 1)])
     assert all(TURN not in p.system for p in bare.prompts)
+
+
+def test_turn_waits_for_a_script_that_does_not_answer_listeners(tmp_path):
+    """메뚜기 시절 이야기를 한 채팅을 읽고 "무야호"라고 했다 — 차례는 DJ 혼자 말하는 멘트까지 미룬다 (T-033)."""
+    chat = "유재석 메뚜기 시절이 제일 웃겼어요"
+    llm = Scripted(*[f"이야기 {n}" for n in range(SIGNATURE_GAP)], f"{chat}라는 분이 있네요.", "신청곡이에요.", "내 이야기야.")
+    quoted, request = _job(90), _job(91)
+    quoted.material.quotes = [ListenerRequest(request_id="r1", kind="chat", body=chat, requester_ref="u1", received_at=0.0)]
+    request.material.feature_ref = "song_1"
+    _run(_pipeline(tmp_path, llm), [*(_job(n) for n in range(SIGNATURE_GAP)), quoted, request, _job(92)])
+    assert TURN not in llm.prompts[-3].system and TURN not in llm.prompts[-2].system
+    assert TURN in llm.prompts[-1].system
 
 
 def test_persona_switch_restarts_the_count(tmp_path):

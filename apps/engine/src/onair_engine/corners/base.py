@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from ..domain import StationProfile
+from ..eval.checks import expected_level
 from ..prompt_data import DATA_RULES, EXAMPLES, data_block
 
 # L1 생성단 안전 지시 — 별도 LLM 호출 없이 대본 생성 프롬프트에 내장한다 (설계 문서 4.6)
@@ -61,7 +62,7 @@ VOICE_BY_ENERGY = {
 # "사물이나 감정을 사람처럼 말하는 농담은 하지 않는다"고만 했을 때는 그런 문장이 14.3% → 13.0%로 거의 줄지 않았다
 # ("커피만 혼자 정시 출근이야", "영수증은 아주 냉정해"). 금지보다 확인할 수 있는 꼴로 정한다 — 농담의 주어는 사람이다
 _SPOKEN_JOKES = ("농담은 그 상황에서 친구에게 바로 할 법한 솔직한 한마디나 과장된 반응이다. 농담하는 문장의 주어는 "
-                 "사람(나, 너, 우리, 청취자)이다 — 물건, 음식, 감정, 요일, 할 일 같은 것을 주어로 세워 무엇을 한다고 "
+                 "사람(나, 우리, 청취자)이다 — 물건, 음식, 감정, 요일, 할 일 같은 것을 주어로 세워 무엇을 한다고 "
                  "말하며 웃기지 않는다. 낱말을 비튼 말장난과 글에서나 쓸 법한 억지 비유도 하지 않는다.")
 VOICE_BY_HUMOR = {
     # "웃기려는 과장과 엉뚱한 비교는 좋다"고만 했을 때는 "혼자 들면 덤벨인데 같이 들면 풍선"처럼 지어낸 말장난이 늘었다 —
@@ -84,6 +85,14 @@ def voice_first_rules(profile: StationProfile) -> str:
     parts = [VOICE_FIRST, VOICE_BY_ENERGY.get(profile.energy, VOICE_BY_ENERGY["mid"]),
              VOICE_BY_HUMOR.get(profile.humor, ""), NO_FIGURES if profile.humor == "rare" else NO_POETRY, NO_SLANG]
     return " ".join(p for p in parts if p)
+
+
+# 반말 DJ는 "청취자 한 사람에게 말하듯"을 청취자를 "너"라고 부르는 것으로 받았다 — "안녕, 너! 무도키즈야.",
+# "너 아직도 무한도전 짤로 대화해?" (T-033). 존댓말 DJ에게는 없던 문제라 반말 DJ에게만 붙인다.
+# 호칭을 '여러분'으로 정해 준 반말 DJ는 방송 내내 존댓말로 말했다 — '다들'로 부르게 하고 말끝도 함께 정한다
+CASUAL_ADDRESS_RULE = ("청취자를 '너'나 '네'라고 부르지 않는다. 부를 때는 '다들'이라고 하거나, 말투에 정해 둔 호칭이 있으면 "
+                       "그것을 쓴다. 부르지 않아도 되는 문장에서는 부르지 않는다. 문자와 신청곡을 소개할 때도 DJ의 말은 반말로 "
+                       "끝낸다 — '-요'나 '-습니다'로 끝내지 않는다. 청취자의 글을 그대로 읽는 부분은 바꾸지 않는다.")
 
 
 # 뉴스 형식 — 주관 금지를 프롬프트로도 건다. 결정적으로 지키는 것은 L2 규칙이다 (CORNER_DESIGN 6.4절)
@@ -122,6 +131,8 @@ def system_prompt(profile: StationProfile, *, plain: bool = False) -> str:
         parts.append("다음은 하지 않는다: " + "; ".join(profile.forbidden) + ".")
     spoken = f"{SPOKEN_RULES} {VOCAL_RULES}" if profile.vocal_tags and not plain else SPOKEN_RULES
     craft = f"{RADIO_CRAFT_FREE} {voice_first_rules(profile)}" if profile.voice_first and not plain else RADIO_CRAFT
+    if expected_level(profile.tone) == "casual":
+        craft += f" {CASUAL_ADDRESS_RULE}"
     parts += [craft, "대본 텍스트만 출력한다.", spoken, L1_GUARD, DATA_RULES]
     prompt = " ".join(parts)
     if profile.examples:
