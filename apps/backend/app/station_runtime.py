@@ -1,6 +1,6 @@
 """방송(채널)마다 하나씩 두는 저장소·작업자 묶음 (docs/BACKEND_MULTI_STATION.md 4절).
 
-채널은 설정(ONAIR_STATION_IDS)으로 정한다. 방송 ID가 없는 기존 경로는 첫 채널(기본 방송)을 쓴다.
+채널은 설정(ONAIR_STATION_IDS)으로 정한다. 첫 채널이 기본 방송이다.
 """
 import asyncio
 from dataclasses import replace

@@ -52,7 +52,7 @@ async def station_status(client, station):
 
 @asynccontextmanager
 async def redis_lifespan(app):
-    # Connections open lazily, so the existing prototype APIs remain usable offline.
+    # Connections open lazily, so the server starts even while Redis is down.
     client = Redis.from_url(app.state.settings.redis_url, decode_responses=True,
                             socket_connect_timeout=2, socket_timeout=2)
     app.state.redis = client

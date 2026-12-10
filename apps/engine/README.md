@@ -1,9 +1,10 @@
 # onAIr 대본 엔진 (`apps/engine`)
 
-편성 관리자가 방송 형식(음악·사연토크·뉴스)의 클락과 코너 정의에 따라 LLM 대본을 생성하고 TTS 오디오를 백엔드에 제출하는 파트입니다.
+편성 관리자가 방송 형식(음악·사연토크)의 클락과 코너 정의에 따라 LLM 대본을 생성하고 TTS 오디오를 백엔드에 제출하는 파트입니다.
 
 - 설계 문서: [docs/ENGINE_ARCHITECTURE.md](../../docs/ENGINE_ARCHITECTURE.md), [docs/CORNER_DESIGN.md](../../docs/CORNER_DESIGN.md)
-- 현재 상태: **M3 — 형식·클락·코너 구조** (#105). 청취자 입력 라우팅·선별기는 M4 — 그 전까지 요청은 채팅 인용을 허용하는 코너의 다음 멘트에 인용됩니다(과도기). 요청별 접수 확인(ack) 멘트는 없습니다. 더미 어댑터는 키 없는 테스트·폴백용으로 유지.
+- 현재 상태: 형식·클락·코너 편성, 청취자 입력 라우팅과 선별, 투표, DJ 선곡까지 구현했습니다. 실험용 기능(지연 결합, 위치 삽입)은 만들지 않았습니다. 더미 어댑터는 키 없는 테스트·폴백용입니다.
+- 뉴스 형식과 DJ 대 청취자 코너는 2026-12-01에 폐지했습니다(#404). 새 방송에서는 고를 수 없고, 아래 설명과 코드는 로컬 실행과 되살릴 때를 위해 남겨 두었습니다.
 
 ## 시작하기
 
@@ -33,7 +34,7 @@ GOOGLE_TTS_API_KEY=...
 onair-engine --config config/station.example.yaml --max-segments 6 --demo-request "요즘 잠이 안 와요"
 ```
 
-- 세그먼트 제출이 `SUBMIT {...}` JSON 라인으로 출력됩니다 (백엔드 계약 확정 전까지의 stdout 더미).
+- 기본 전송은 stdout이라 세그먼트 제출이 `SUBMIT {...}` JSON 라인으로 출력됩니다. 백엔드에 보내려면 아래 [Redis 전송](#redis-전송)을 씁니다.
 - 생성된 오디오는 `var/audio/`, 계측 로그는 `var/engine_metrics.sqlite`에 쌓입니다.
 - `--max-segments` 없이 실행하면 엔딩까지 진행한 뒤 끝납니다 (Ctrl+C로 중단).
 - 곡은 백엔드가 `track.queued`로 알려 준 곡을 소개합니다(`music_ref`). 곡 길이만큼 버퍼가 차므로 다음 멘트까지 기다립니다.
@@ -41,7 +42,7 @@ onair-engine --config config/station.example.yaml --max-segments 6 --demo-reques
 - 생성된 대본은 `SCRIPT seg_xxx [코너] 대본...` 라인으로 함께 출력됩니다.
 - 방송 형식은 설정 파일 `station.format` 또는 `--format music|talk|news`로 고릅니다. 코너와 순환 틀은 [config/formats/](config/formats/)에 있습니다 — 코너를 고치거나 더할 때 코드는 건드리지 않습니다.
 - 데모 요청은 채팅 인용을 허용하는 첫 단계(사연토크면 오프닝의 코너 예고)에서 인용됩니다. 뉴스 형식은 청취자 입력을 방송에 반영하지 않습니다.
-- 사연 코너(게시판 사연)·문자 소개(사연 보내기)는 M4, DJ 대 청취자 게임(투표)은 M5부터 진행됩니다. 그 전에는 사연 코너가 주제 토크로 대체되고 나머지는 건너뜁니다. 뉴스 형식은 [config/news_feeds.yaml](config/news_feeds.yaml)의 RSS 피드에서 호스트가 고른 분야만 수집합니다. 수집에 실패하면 기사 코너를 건너뜁니다. 피드를 넣기 전에 매체의 이용 조건을 확인하세요.
+- 게시판 사연이 없으면 사연 코너는 주제 토크로 대체되고, 문자가 없으면 문자 소개를 건너뜁니다. 뉴스 형식은 [config/news_feeds.yaml](config/news_feeds.yaml)의 RSS 피드에서 고른 분야만 수집합니다. 수집에 실패하면 기사 코너를 건너뜁니다. 피드를 넣기 전에 매체의 이용 조건을 확인하세요.
 
 ### 더미 대본을 실제 음성으로 듣기
 
@@ -69,7 +70,7 @@ onair-engine --tts gemini --max-segments 15 --demo-request "요즘 잠이 안 �
 
 - 모델은 `gemini-3.8-flash-tts`, 출력은 WAV(24kHz, mono, 16-bit)입니다. 언어는 입력에서 자동 감지합니다.
 - 추가 의존성은 없습니다 (표준 라이브러리 REST 호출).
-- 스타일 지시(`voice_style`)·voice design은 아직 없습니다. 채팅 표기(`ㅋㅋㅋ` 등)는 합성 직전에 엔진이 바꿉니다(`pipeline/normalize.py`). 생성 지연도 아직 실측하지 않았습니다.
+- 말투 지시·쉼 태그·웃음 태그는 아래 [실제 LLM으로 대본 생성](#실제-llm으로-대본-생성)에 있습니다. 보이스 설명으로 목소리를 만드는 기능(voice design)은 없습니다. 채팅 표기(`ㅋㅋㅋ` 등)는 합성 직전에 엔진이 바꿉니다(`pipeline/normalize.py`).
 
 ### Cartesia TTS (비교 측정용)
 
@@ -105,7 +106,7 @@ onair-engine --tts cartesia --max-segments 15 --demo-request "요즘 잠이 안 
 - 수치와 표현 목록: `config/chat_rules.yaml` (설정 파일 `pipeline.chat_rules`로 경로 변경). 대부분 검증 전 임시값입니다.
 - 선별 기준: 일반 방은 화제 관련성 우선, 실험용 방은 `experiment.selector`·`window_sec`.
 - 지표: 계측 SQLite의 `input_log`·`selection_log`·`reflection_log`와 `telemetry.reflection_summary()`.
-- 만료(`expired`)는 백엔드에 통보합니다. 반영 확정(`reflected`)은 계약 v2 전까지 엔진 계측에만 남습니다.
+- 만료(`expired`)는 백엔드에 통보합니다. 반영 확정(`reflected`)은 계약 v2로 보낼 때만 통보합니다(v1은 엔진 계측에만 남습니다).
 
 ### 입력 라우팅
 
@@ -130,7 +131,6 @@ onair-engine --tts cartesia --max-segments 15 --demo-request "요즘 잠이 안 
 - **`segment.discarded`**: 백엔드가 재생하지 않고 버린 멘트의 입력과 곡을 되돌리고, 그 길이를 버퍼 계산에서 뺍니다.
 - 엔진 패널에는 `코너 변경 요청 · 문자 소개`, `코너 변경 무시 · … (사유)`, `미송출 멘트 3개 버림 · 입력 1건 되돌림`으로 남습니다.
 - 버튼을 눌러도 재생 중인 것과 백엔드가 미리 인코딩한 분량은 그대로 나갑니다. 곡이 나가는 중이면 곡이 끝나야 바뀝니다.
-- 문자·사연·한마디는 백엔드가 보내기 시작해야 실제 방송에서 쓰입니다 (#168, #169, #140).
 
 ### 페르소나 전환 (#261)
 
@@ -147,7 +147,7 @@ onair-engine --tts cartesia --max-segments 15 --demo-request "요즘 잠이 안 
   - 새 DJ는 인용 간격과 같은 청취자 연속 금지를 새로 셉니다. 같은 채팅을 다시 보내도 바로 인용할 수 있습니다.
   - 주제, 남은 방송 시간, 순환 차례, 방송된 청취자 이야기(다시 꺼내기·엔딩 돌아보기)는 그대로입니다.
 - **연결 멘트**: 새 목소리로 뒤에서 다시 합성합니다. 끝날 때까지는 연결 멘트 없이 코너에 들어갑니다.
-  - 문구는 형식 파일의 고정 문장이라 DJ 말투를 따르지 않습니다(반말 DJ도 존댓말 문구를 읽습니다).
+  - 문구는 형식 파일의 고정 문장입니다. 반말 DJ는 같은 자리에 적어 둔 반말 문구(`casual`)를 읽습니다(#457).
   - 합성에 실패하면 합성된 문구만 쓰고 방송은 이어집니다.
 - 엔진 패널에는 `페르소나 전환 · 고요 → 번개 · 만들던 멘트 2개 버림`, `연결 멘트 9개 다시 합성 · 14.2초`로 남습니다.
 - 받은 persona는 계측(`station_log`의 `station.persona_changed`)에 사본으로 남습니다.
@@ -178,7 +178,7 @@ onair-engine --tts cartesia --max-segments 15 --demo-request "요즘 잠이 안 
 
 사연토크의 본 코너 `dj_vs_listeners`입니다. DJ가 양자택일 고민을 내면 청취자가 투표하고, DJ의 선택과 청취자 다수의 선택이 같은지 겨룹니다 (CORNER_DESIGN 7.6절, 계약 10.8절).
 
-- **켜기**: 설정 `pipeline.emit_votes`(기본 꺼짐). 백엔드가 `vote.open`을 받고 `vote.result`를 돌려주게 된 뒤에 켭니다. 꺼져 있으면 이 코너는 주제 토크로 대체됩니다. **운영 설정(`apps/engine/config/station.example.yaml`)에서는 2026-11-15에 켰다 (#157).**
+- **켜기**: 설정 `pipeline.emit_votes`(기본 꺼짐). 백엔드가 `vote.open`을 받고 `vote.result`를 돌려주게 된 뒤에 켭니다. 꺼져 있으면 이 코너는 주제 토크로 대체됩니다. 운영 설정(`apps/engine/config/station.example.yaml`)에서는 2026-11-15에 켰다가 코너를 폐지하면서 2026-12-01에 껐습니다(#404).
 - **고민**: 방송 시작과 함께 오늘의 주제에서 다섯 개를 뒤에서 만듭니다. 고민마다 선택지 둘과 DJ의 선택, 그 까닭이 함께 정해집니다. DJ의 선택을 투표 전에 정해 두는 것은 겨루기를 공정하게 하려는 것입니다.
   - 만들기에 실패하거나 아직 끝나지 않았으면 코너가 주제 토크로 대체되고, 준비된 뒤의 차례부터 열립니다.
 - **라운드** (코너 한 번에 세 번):
@@ -218,7 +218,7 @@ onair-engine --tts cartesia --max-segments 15 --demo-request "요즘 잠이 안 
 - **통과가 기본입니다.** 확실히 어울리지 않을 때만 거절합니다. 모르는 곡, 판단이 서지 않는 곡은 통과시키고, 4초 안에 답을 못 내거나 LLM이 실패해도 통과로 답합니다(`judged: false`). 맞는 곡을 거절당하는 쪽이 청취자에게 더 나쁜 경험이기 때문입니다.
 - **확인** (실제 LLM, 곡마다 4번): 방에 맞는 곡 13곡은 52번 모두 통과, 확실히 안 맞는 곡 8곡은 32번 중 31번 거절. 발라드·인디 방에서 밝은 댄스 팝은 거절합니다 — 더 느슨하게 받으려면 `song_fit.py`의 지시를 고칩니다.
 - **엔진 패널**: `신청곡 판정 · Master of Puppets — Metallica · 거절 · …`, `신청곡 판정 · 밤편지 · 통과`.
-- 백엔드가 이 주소를 부르기 전까지는 아무것도 달라지지 않습니다(#301).
+- 백엔드는 청취자 신청곡의 음원을 받기 전에 이 주소를 부릅니다. 호스트의 플레이리스트 곡은 묻지 않습니다.
 
 ### 이야깃거리 데이터셋과 방송 간 재사용 막기 (#332)
 
@@ -330,7 +330,7 @@ onair-engine --llm claude --tts google --transport redis --demo-request "요즘 
 
 ### DJ persona
 
-- persona 파일: `config/personas/*.yaml` — 프리셋 `saebyeok`(심야·차분한 존댓말, 기본), `haessal`(아침·경쾌한 존댓말), `dodo`(주말·반말).
+- persona 파일: `config/personas/*.yaml` — 프리셋 `saebyeok`(심야·차분한 존댓말, 기본), `haessal`(아침·경쾌한 존댓말), `dodo`(주말·반말)과 테스트 화면용 `goyo`(존댓말·차분), `beongae`(반말·하이텐션).
 - 필드: `dj_name`, `tone`, `concept` (필수) + `examples`(대표 멘트 3~5개), `forbidden`, `signature_phrases` (선택). 설계: [docs/persona.md](../../docs/persona.md)
 - 말투를 바꾸고 싶으면 `tone` 형용사보다 `examples`를 고칩니다. 예시는 데이터 블록으로 들어가며, LLM은 말투·호흡만 따르고 문장은 베끼지 않도록 지시받습니다.
 - 실행 시 바꿔 끼우기: `onair-engine --persona config/personas/dodo.yaml ...`
@@ -340,7 +340,7 @@ onair-engine --llm claude --tts google --transport redis --demo-request "요즘 
 persona × 고정 시나리오(`config/eval_cases.yaml` — 오프닝·곡 소개·브리핑·사연 답변·브릿지, 인젝션·개인정보·비방 사연 포함)로 엔진과 같은 생성 파이프라인을 돌리고 지표를 냅니다. TTS는 쓰지 않습니다.
 
 ```powershell
-# persona 3종 전부, 시나리오 2회 반복
+# config/personas의 persona 전부, 시나리오 2회 반복
 python -m onair_engine.eval --llm openai --llm-base-url https://api.groq.com/openai/v1 `
   --llm-model openai/gpt-oss-120b --llm-reasoning-effort low --repeat 2
 # 특정 persona만 + LLM-judge 채점 (judge 모델을 생성 모델과 다르게 두는 편이 낫다)
@@ -598,17 +598,22 @@ src/onair_engine/
 ├── domain.py         # 데이터 모델 (제출 페이로드 — 계약 대상, 판단 기록)
 ├── format/           # 형식·코너·단계 정의(spec), config/formats 로더, 클락
 ├── corners/          # 단계별 프롬프트 빌더(steps), 코너 진행 상태(run), persona 시스템 프롬프트(base)
-├── scheduler/        # 편성 관리자 — 버퍼 관리, 순서 보장 제출, 과도기 인용
+├── scheduler/        # 편성 관리자 — 버퍼 관리, 순서 보장 제출
+├── inputs/           # 청취자 입력 라우팅·풀·선별, 사연 판정, 이야기 갈래, DJ 선곡, 투표
 ├── pipeline/         # 프롬프트→LLM(L1)→인용 검사→L2→TTS→패키징, 더미 어댑터 포함
-├── glue.py           # 접착 요소(코너 콜·마무리) 사전 렌더 — 기존 ack 캐시 대체
+├── glue.py           # 접착 요소(코너 콜·마무리) 사전 렌더
 ├── catalog.py        # 로컬 개발·테스트용 더미 곡 목록 (곡 선정은 백엔드 — track.queued)
 ├── sources/rss.py    # RSS 수집기 — 분야별 주기 폴링, 메모리 캐시
 ├── bank.py           # onair-bank — 이야깃거리 데이터셋 만들기·색인·검색 (쓰는 쪽은 inputs/talk_bank.py)
-├── transport.py      # 백엔드 어댑터 (stdout 더미 / redis는 계약 확정 후)
-└── telemetry.py      # SQLite 계측 (generation_log, request_log, decision_log, corner_log)
+├── api.py            # 엔진 REST
+├── personas.py       # 방 생성 화면의 persona 초안 생성·검사
+├── eval/             # 대본 평가, 심사 AI, 전후 비교 (onair-eval, onair-judge, onair-pairwise)
+├── scenario/         # 시나리오 반복 실행과 비교 (onair-scenario, onair-compare, onair-review)
+├── report.py         # 방송 지표 리포트 (onair-report)
+├── transport.py      # 백엔드 어댑터 (stdout·http·redis, 운영은 redis)
+└── telemetry.py      # SQLite 계측 (생성, 입력 상태, 선별, 코너, 송출 대본 등)
 ```
 
-## 다음 단계
+## 운영 설정
 
-설계 문서 9장 단계별 구현 계획(M3~M6)과 10장 확인 필요 사항을 참고하세요.
-제공자는 확정됐습니다(확인 3) — LLM `gpt-6-luna`(openai), TTS Gemini(2026-10-30 변경). `generation_log`의 llm/tts 단계 지연은 버퍼 기준값(F-31) 실측에 씁니다.
+운영 엔진은 LLM `gpt-6-luna`(openai, 추론 강도 low)와 Gemini TTS를 씁니다. 실행 옵션은 [deploy/systemd/onair-engine.service](../../deploy/systemd/onair-engine.service), 나머지 설정은 [config/station.example.yaml](config/station.example.yaml)에 있습니다. 남은 확인 사항은 설계 문서 10장을 참고하세요.

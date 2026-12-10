@@ -1,12 +1,13 @@
 # Git Convention
 
-## Git Flow
+## 작업 흐름
 
-```
-main → dev → feat/chore/...
-```
+`main`에서 브랜치를 만들고 PR로 `main`에 합친다.
 
-작업 흐름: issue 생성 → branch 생성 → commit → push → PR
+issue 생성 → branch 생성 → commit → push → PR → merge
+
+- 저장소에 CI가 없다. PR을 합치기 전에 바꾼 파트의 검사를 로컬에서 돌린다 ([README](../README.md#커밋-전-체크)).
+- 합쳐도 자동으로 배포되지 않는다. 배포는 VM에서 따로 한다 ([deploy/README.md](../deploy/README.md)).
 
 ## Commit 컨벤션
 
@@ -15,6 +16,7 @@ feat: 설명 (#이슈번호)
 ```
 
 - 맨 뒤에 이슈번호 추가
+- 앞에 붙이는 말: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`
 
 ## Branch 컨벤션
 

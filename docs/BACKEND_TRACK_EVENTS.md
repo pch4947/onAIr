@@ -6,7 +6,7 @@
 `engine:{station_id}:in`에 v1 envelope(type, event_id, station_id, at, payload)를 사용합니다.
 
 - `track.queued`: `{track: {track_ref, title, artist, duration_ms}, source, request_id?}`.
-  source는 playlist/request/vote입니다. 첫 등록과 다음 곡 결정 시 한 곡을 알립니다.
+  source는 playlist/request/vote/dj입니다. 첫 등록과 다음 곡 결정 시 한 곡을 알립니다.
   소개 제출 전의 request/vote 등록은 기존 다음 곡을 교체하며, 새 이벤트가 이전 이벤트를 대체합니다.
 - `track.started`: `{track_ref, started_at}`. 첫 HLS 조각 공개 시각에
   `ONAIR_BROADCAST_DELAY_SECONDS`(기본 5초, #359)를 더한 서버 방송 시각입니다.
@@ -17,15 +17,15 @@
 ## 소개 멘트 연동 모드
 
 `ONAIR_TRACK_INTRO_ENABLED=0`이 기본값입니다. 기존 직접 음악 큐 재생을 유지합니다.
-엔진이 위 이벤트를 처리하고 실제 예약 곡의 `music_ref`가 있는 소개를 제출하도록 배포된 뒤
-1로 변경합니다. 구형 엔진에서 켜면 곡은 소개를 기다리고 폴백이 송출됩니다.
+1이면 엔진이 `music_ref`가 있는 소개를 제출한 뒤에 곡이 나갑니다. DJ 선곡을 쓰는 방송은 1로 둡니다.
+엔진이 떠 있지 않으면 곡은 소개를 기다리고 폴백이 송출됩니다.
 
 모드 1에서는 speech/glue 소개 접수와 곡 예약을 Redis에서 원자적으로 처리합니다.
 예약 이후 신청·투표로 들어온 곡은 그다음으로 미루고, 현재 소개 바로 다음에는 예약 곡을 인코딩합니다.
 없는 곡이나 중복 소개는 격리합니다. 인코딩 실패 시 예약을 해제합니다.
 방 생성 때 고른 첫 곡(`music-submissions`의 `source: first`)만은 예외로, 소개 없이 방송 시작에 바로 틉니다(계약 3.3·3.4절).
 곡 시작 시 다음 대기 곡을 알리며, 대기 곡이 없으면 등록된 playlist 곡을 순환합니다.
-다음 곡을 다운로드할 외부 카탈로그 자체는 이 변경에 포함되지 않습니다.
+대기 곡도 playlist 곡도 없으면 아래 DJ 선곡이 채웁니다.
 
 소개 연동 모드의 `backpressure.d_total_ms`에는 아직 소개·예약되지 않은 음악 후보를
 넣지 않습니다. 후보 곡 길이가 목표 버퍼보다 길면 엔진이 소개 생성을 멈출 수 있기 때문입니다.
@@ -48,17 +48,17 @@
 
 ## 음원 등록 API
 
-기존 `POST /api/stations/{station_id}/tracks`에 선택 필드 `source`(기본 playlist),
-`request_id`를 추가합니다. 로그인 인증과 Idempotency-Key 요구사항은 유지합니다.
-같은 키로 다른 곡·source·request_id를 보내면 409입니다. Swagger는 FastAPI 모델에서 생성됩니다.
+`POST /api/stations/{station_id}/tracks`는 선택 필드 `source`(`playlist`(기본)·`request`·`vote`)와
+`request_id`를 받습니다. 로그인과 Idempotency-Key가 필요합니다. 나머지 규칙은 [백엔드 README](../apps/backend/README.md#신청곡과-음원)에 있습니다.
+같은 키로 다른 곡·source·request_id를 보내면 409입니다.
 `request`·`vote`는 출처 메타데이터이며 청취자 채팅에서 자동 선곡하는 기능은 아닙니다.
 
-## 검증과 다른 파트 작업
+## 검증
 
 `python -m unittest discover -s tests -p test_track_events.py -v`로 서버 시각과 소개 대기를 검증합니다.
 Redis 통합 검증은 `ONAIR_INTEGRATION_TEST=1`로 실행합니다. UUID로 분리한 테스트 키만 정리합니다.
 
-실제 엔진 M3까지 포함한 검증은 백엔드 폴더에서 다음과 같이 실행합니다.
+실제 엔진 코드까지 포함한 검증은 백엔드 폴더에서 다음과 같이 실행합니다.
 
 ```powershell
 $env:ONAIR_INTEGRATION_TEST = '1'
@@ -72,7 +72,3 @@ $env:ONAIR_FFMPEG = (Get-Command ffmpeg).Source
 Redis DB15의 UUID 테스트 방송만 사용하며 자기 키와 control 항목만 정리합니다.
 LLM/TTS는 dummy이므로 실제 DJ 음성 품질은 별도 검증해야 합니다.
 테스트는 서버 서비스를 재시작하거나 운영 모드를 활성화하지 않습니다.
-
-엔진 M3의 곡 이벤트 수신과 소개 생성은 위 통합 테스트에 포함합니다.
-실제 LLM/TTS를 사용하는 방송 품질, HELD 등 후속 입력 정책과 프론트 음악 큐 표시는
-별도 검증·작업 범위입니다. 운영 환경의 소개 연동 모드는 별도 배포 검증 후 활성화합니다.

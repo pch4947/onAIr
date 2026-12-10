@@ -1,10 +1,9 @@
-# 단일 방송 생성과 엔진 REST 연결
+# 방송 생성·종료와 엔진 REST 연결
 
 ## 현재 범위
 
-백엔드의 `ONAIR_STATION_ID`로 지정된 방송 **하나**를 API로 생성한다.
-동시 방송은 하나이며, 종료 정리가 끝나면 같은 ID로 새 방송을 생성할 수 있다.
-신청곡과 프론트엔드 생성 폼은 별도로 연동되어 있다. 동적 다중 방송은 지원하지 않는다.
+설정한 채널(`ONAIR_STATION_IDS`) 중 비어 있거나 끝난 첫 채널에 방송을 만든다. 채널 수가 동시 방송 상한이고,
+사용자당 진행 중인 방송은 하나다. 채널 고르기와 동시 생성 처리는 [BACKEND_MULTI_STATION.md](BACKEND_MULTI_STATION.md) 5절에 있다.
 persona 초안은 엔진에서 받고, 사용자가 선택·수정한 최종 persona는 방송 생성 시
 백엔드가 `persona_id`를 발급해 Redis에 저장한다. 방송에 쓴 DJ는 계정별 "내 DJ"로 기억해 다시 고를 수 있다(아래 [내 DJ](#내-dj-437)).
 
@@ -66,18 +65,18 @@ FastAPI 형식 오류는 `detail` 배열로 원래 형태를 유지한다.
 
 | 필드 | 허용 값 / 제한 |
 | --- | --- |
-| `format` | `music`, `talk`, `news`; 기본 `talk` |
-| `corners` | talk만; story_corner/text_corner/topic_talk/dj_vs_listeners 중 중복 없이 2~3개 |
-| `news_sections` | news만; general/economy/it/sports/culture 중 중복 없이 2~3개 |
-| `intensity` | low/mid/high; 기본 mid, news에서는 엔진이 무시 |
+| `format` | `music`, `talk`; 기본 `talk` |
+| `corners` | talk만; story_corner/text_corner/topic_talk 중 중복 없이 2~3개 |
+| `intensity` | low/mid/high; 기본 mid |
 
-`corners`·`news_sections`를 생략하면 엔진 기본 편성을 사용한다. `experiment`는 호스트 API에서
-받지 않으며 전달하지 않는다(422). 프론트 화면은 별도 작업이다.
+`corners`를 생략하면 엔진 기본 편성을 사용한다. `experiment`는 호스트 API에서
+받지 않으며 전달하지 않는다(422).
+
+뉴스 형식(`news`, `news_sections`)과 DJ 대 청취자 코너(`dj_vs_listeners`)는 2026-12-01에 폐지했다(#404).
+새로 만들거나 방송 중에 바꿀 때 보내면 422다. 지난 기록을 읽기 위해 스키마의 값은 남아 있다.
 
 선택 필드가 하나도 없는 기존 요청은 기존 v1 페이로드와 재시도 지문을 유지한다.
-선택 필드가 있는 요청은 `station.created`에 추가 필드를 전달한다. 이 요청으로 방송을 시작하려면
-엔진 M3(PR #108)의 공용 스키마·엔진 변경이 먼저 배포되어야 한다. 현재 v1 엔진은 새 필드를
-거부할 수 있으므로 백엔드 API 준비만으로 전체 형식 선택 기능이 완료되는 것은 아니다.
+선택 필드가 있는 요청은 `station.created`에 추가 필드를 전달한다.
 
 ### 내 DJ (#437)
 
@@ -96,7 +95,7 @@ FastAPI 형식 오류는 `detail` 배열로 원래 형태를 유지한다.
 ## 전달과 상태
 
 1. 스키마 검증 → 최종 persona·방송 설정 저장 + `engine:control`에 `station.created` 발행.
-2. 동일 사용자·키·본문 재시도는 기존 방송을 반환한다. 다른 요청은 진행 중 방송이 있으면 409. `ended`이면 새 키로 생성 가능하다.
+2. 동일 사용자·키·본문 재시도는 기존 방송을 반환한다. 이 사용자의 진행 중 방송이 있으면 409(`detail.station_id`), 모든 채널이 사용 중이면 503이다. `ended`이면 새 키로 생성 가능하다.
 3. 엔진 `--serve`가 요청을 받아 시작하면 `station.started`, 실패하면 `station.rejected`를 보낸다.
 4. 백엔드가 해당 이벤트를 저장한 뒤 ACK한다. 이미 반영된 결과와 생성 시각 이전 이벤트는 상태를 되돌리지 않는다.
 
@@ -152,7 +151,7 @@ $env:ONAIR_REDIS_URL = "redis://127.0.0.1:6379/0"
 
 백엔드는 `ONAIR_ENGINE_API_URL=http://127.0.0.1:8100`으로 연결한다.
 `ONAIR_ENGINE_TOKEN`을 설정한다면 엔진과 백엔드에 같은 값을 넣는다.
-기존 README의 백엔드 실행 방식으로 시작하고, 로그인 후 위 API를 호출한다.
+[백엔드 README](../apps/backend/README.md#실행)대로 시작하고, 로그인 후 위 API를 호출한다.
 dummy TTS는 무음이며 실제 청취 검증과 구분한다. HLS를 켜려면 기존처럼 FFmpeg가 필요하다.
 
 ## 검증 범위

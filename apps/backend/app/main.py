@@ -2,7 +2,7 @@
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from .api import BroadcastState, router
+from .api import router
 from .account import router as account_router
 from .auth import router as auth_router
 from .board import router as board_router
@@ -78,7 +78,6 @@ async def vod_file(station_id: str, session_id: str, filename: str, request: Req
 def create_app(settings: Settings | None = None) -> FastAPI:
     application = FastAPI(title="onAIr backend", version="0.1.0", lifespan=redis_lifespan)
     application.state.settings = settings or load_settings()
-    application.state.broadcast = BroadcastState()
     application.add_middleware(CORSMiddleware, allow_origins=["*"],
                                allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],  # PATCH: 내 DJ 고치기 (#437)
                                allow_headers=["Content-Type", "Idempotency-Key", "Authorization"])

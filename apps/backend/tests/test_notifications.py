@@ -1,8 +1,6 @@
 """Per-user notification storage and API — creation, pagination, unread tracking, auth."""
-import json
 import unittest
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import httpx
 from redis.exceptions import ConnectionError

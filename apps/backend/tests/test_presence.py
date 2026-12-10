@@ -8,7 +8,7 @@ import httpx
 from fastapi import Response
 from redis.exceptions import ConnectionError
 
-from app.api import BroadcastState, PresenceStore, stream_state
+from app.api import PresenceStore, stream_state
 from app.config import Settings
 from app.main import create_app
 from app.station_runtime import default_runtime
@@ -122,7 +122,7 @@ class StreamStateViewerCountTests(unittest.IsolatedAsyncioTestCase):
     async def test_viewer_count_included_in_stream_state(self):
         settings = Settings('127.0.0.1', 3000)
         request = station_request(SimpleNamespace(
-            broadcast=BroadcastState(), settings=settings,
+            settings=settings,
             redis=SimpleNamespace(get=AsyncMock(return_value=None))), hls=None,
             requests=SimpleNamespace(metrics=AsyncMock(return_value={})),
             presence=SimpleNamespace(count=AsyncMock(return_value=7)))
@@ -132,7 +132,7 @@ class StreamStateViewerCountTests(unittest.IsolatedAsyncioTestCase):
     async def test_viewer_count_is_none_not_zero_on_redis_failure(self):
         settings = Settings('127.0.0.1', 3000)
         request = station_request(SimpleNamespace(
-            broadcast=BroadcastState(), settings=settings,
+            settings=settings,
             redis=SimpleNamespace(get=AsyncMock(side_effect=ConnectionError('offline')))), hls=None,
             requests=SimpleNamespace(metrics=AsyncMock(return_value={})),
             presence=SimpleNamespace(count=AsyncMock(side_effect=ConnectionError('offline'))))

@@ -2,9 +2,9 @@
 
 > **한 줄 요약** — persona는 DJ의 **표현**(이름·말투·목소리·예시 멘트)만 담고 방 생성 시 고정한다. 청취자 입력을 언제·무엇을 반영할지는 persona가 아니라 **형식·코너 계약과 선별기**가 정한다(2026-10-12 행동 층 폐지 — [CORNER_DESIGN.md](CORNER_DESIGN.md) 8.2절). 방송 중 갱신되는 기억 층은 [context-memory.md](context-memory.md).
 
-- 관련 문서: [PROJECT_PLAN.md](PROJECT_PLAN.md) (기획서 rev.12 — 4.2 요청 반영의 정의, 4.3 방송 형식·코너 모듈·DJ persona, 4.5 사람 DJ 대체 기준, 8장 연구 설계 초안), [CORNER_DESIGN.md](CORNER_DESIGN.md) (코너·입력 반영 설계), [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md), [context-memory.md](context-memory.md) (기억 층 상세)
+- 관련 문서: [PROJECT_PLAN.md](PROJECT_PLAN.md) (기획서 rev.13 — 4.2 요청 반영의 정의, 4.3 방송 형식·코너 모듈·DJ persona, 4.5 사람 DJ 대체 기준, 8장 연구 설계 초안), [CORNER_DESIGN.md](CORNER_DESIGN.md) (코너·입력 반영 설계), [ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md), [context-memory.md](context-memory.md) (기억 층 상세)
 - 표기: `[예시]` = 팀 합의 전 예시값, `[미정]` = 결정되지 않은 선택, **권장 이름** = 코드에 아직 없는 이름
-- 코드 기준: `main` + 페르소나 평가 작업 브랜치 (2026-10-08 확인).
+- 코드 기준: `main` (2026-12-10 확인).
 - **개정 (2026-10-30)**: TTS를 Cartesia에서 **Gemini TTS로 전환**(TTS 선정 기준을 persona 반영 가능성으로 바꿈). 목소리를 기본 보이스 선택 또는 **보이스 설명으로 생성(voice design)** 으로 넓히고, 목소리 기본 스타일 `voice_style`을 추가했다 — 2.1·2.3·3·9.3절.
 - **개정 (2026-10-12)**: 코너·입력 반영 재설계([CORNER_DESIGN.md](CORNER_DESIGN.md), 팀 합의 완료)에 맞춰 **행동 층을 폐지**했다 — 1절, 2.2절, 5·6·8절.
 - **결정 (2026-10-08, 팀 회의)**: 방 생성은 **제한된 선택지 폼**으로 받고, 엔진이 **LLM으로 persona 초안 여러 개를 만들어** 호스트가 고르고 고친다(3절). persona 저장소는 **백엔드 신규 DB**(2.4절), 스키마는 **Pydantic 공용 모델**(2.3절), `station.created`는 persona 본문을 싣는다([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 3.3절).
@@ -13,19 +13,19 @@
 
 | 항목 | 상태 | 근거 (코드) |
 |---|---|---|
-| 스테이션별 DJ 스타일 (`StationProfile`) | **부분 구현** | [domain.py](../apps/engine/src/onair_engine/domain.py) `StationProfile` — `dj_name`·`tone`·`concept` + `examples`·`forbidden`·`signature_phrases`. persona 파일([config/personas/](../apps/engine/config/personas/))로 분리. `voice`·`persona_id`는 `StationConfig`에 있다(#55). `style`·`music_taste`는 계측 사본에만 남고 프롬프트에는 아직 안 쓴다 |
+| 스테이션별 DJ 스타일 (`StationProfile`) | **구현됨** | [domain.py](../apps/engine/src/onair_engine/domain.py) `StationProfile` — 이름·말투·컨셉·예시·금지 사항·입버릇에 폼의 에너지·농담 정도를 더했다. 에너지는 TTS 말투 지시(#369)와 말하는 방식에, 농담 정도는 프롬프트에 쓴다. `voice`·`persona_id`·`music_taste`는 `StationConfig`에 있고, `music_taste`는 DJ 선곡(#295)과 신청곡 판정(#301)의 기준이다 |
 | 스테이션별 엔진 분리 | **구현됨** | [manager.py](../apps/engine/src/onair_engine/manager.py) `EngineManager.start_station(config)`가 방마다 `StationEngine`을 따로 만든다. 프롬프트·방송 맥락·사전 렌더 캐시 폴더·계측(`station_id`)이 방 단위로 나뉜다 |
-| 스테이션별 TTS 보이스 | **구현됨** | [engine.py](../apps/engine/src/onair_engine/engine.py) `StationEngine`이 `StationConfig.voice`(= `persona.voice`)로 TTS 어댑터를 만든다. `EngineSettings.tts_voice`는 로컬 실행용 기본값. 보이스 목록 검증은 [manager.py](../apps/engine/src/onair_engine/manager.py) (#55). **Gemini 제공자 전환은 구현됨(#153)** — `voice_style` 전달, voice design REST는 미구현(9.3절) |
+| 스테이션별 TTS 보이스 | **구현됨** | [engine.py](../apps/engine/src/onair_engine/engine.py) `StationEngine`이 `StationConfig.voice`(= `persona.voice`)로 TTS 어댑터를 만든다. `EngineSettings.tts_voice`는 로컬 실행용 기본값. 보이스 목록 검증은 [manager.py](../apps/engine/src/onair_engine/manager.py) (#55). Gemini 제공자 전환(#153)과 말투 지시(#369)도 구현됨. voice design REST는 미구현(9.3절) |
 | 스테이션별 스타일 주입 경로 | **구현됨** | `onair-engine --serve`가 `engine:control`의 `station.created`마다 방을 띄운다 — [manager.py](../apps/engine/src/onair_engine/manager.py) `config_from_created` (#55). 로컬 실행은 여전히 yaml의 방 하나 |
-| 표현과 편성 설정의 분리 | **부분 구현** | `StationConfig.profile`(표현)과 `StationConfig.policy_name`(정책)이 별도 필드. 재설계 후 `policy_name`은 형식·코너·참여 강도·실험 조건으로 바뀐다(1.2절) — 미구현 |
+| 표현과 편성 설정의 분리 | **구현됨** | `StationConfig.profile`(표현)과 `format`·`corners`·`intensity`·`experiment`(편성)가 별도 필드다. 계약의 `policy`는 받기만 하고 쓰지 않는다 |
 | 공통 시스템 프롬프트 | **부분 구현** | [corners/base.py](../apps/engine/src/onair_engine/corners/base.py) `system_prompt()` — 4절 순서로 정체성·말투·입버릇·금지 사항·말하기 원칙(`RADIO_CRAFT`)·출력 규칙·L1 지시 + few-shot 예시(데이터 블록). 시간 예산 블록 없음 |
-| 편성 관리자 | **재작성 예정** | [scheduler/scheduler.py](../apps/engine/src/onair_engine/scheduler/scheduler.py) `Scheduler` + [policies/naive_fifo.py](../apps/engine/src/onair_engine/scheduler/policies/naive_fifo.py) `NaiveFifoPolicy`. 재설계로 정책 분기는 없어지고 코너 계약·선별기로 바뀐다 ([ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) 3.1절) |
-| 행동 층 스키마 (`behavior`) | **폐지 (2026-10-12)** | 2.2절 — 실험용 방에만 `ExperimentSpec`(2.3절, 미구현) |
+| 편성 관리자 | **구현됨** | [scheduler/scheduler.py](../apps/engine/src/onair_engine/scheduler/scheduler.py) `Scheduler`. 정책 분기는 없애고 코너 계약·선별기로 바꿨다 ([ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) 3.1절) |
+| 행동 층 스키마 (`behavior`) | **폐지 (2026-10-12)** | 2.2절 — 실험용 방에만 `ExperimentSpec`(2.3절) |
 | 페르소나 생성 흐름 (폼 → LLM 초안) | **구현됨** | 3절. [personas.py](../apps/engine/src/onair_engine/personas.py) `PersonaDrafter` — `style` → 기본 말투(규칙) + LLM 초안(JSON, `LlmClient.complete`) → 스키마·L2·말투 이탈 검사, 실패 초안만 최대 2회 재생성. 엔진 REST `POST /v1/personas/drafts`·`check` ([ENGINE_REDIS_CONTRACT.md](ENGINE_REDIS_CONTRACT.md) 6.2절, #64) |
-| 페르소나 저장소 | **백엔드 담당 (결정)** | 백엔드 신규 DB (2.4절). 엔진은 저장소를 갖지 않는다 |
-| 스키마 검증 | **구현됨** | [packages/onair_schema](../packages/onair_schema/) — `Persona`·`Style`·`Track`·`StationCreated` (2.3절, #55). `BehaviorSpec`은 폐지, `ExperimentSpec`은 미구현. 고정 장르 목록은 미정이라 `music_taste`는 길이만 검사 |
+| 페르소나 저장소 | **구현됨 (백엔드)** | 방송에 쓴 DJ를 계정별 "내 DJ"로 Redis에 저장한다(#437, [BACKEND_STATION_CREATION.md](BACKEND_STATION_CREATION.md#내-dj-437)). 설계(2.4절)의 별도 DB는 만들지 않았다. 엔진은 저장소를 갖지 않는다 |
+| 스키마 검증 | **구현됨** | [packages/onair_schema](../packages/onair_schema/) — `Persona`·`Style`·`Track`·`StationCreated` (2.3절, #55). `BehaviorSpec`은 폐지, `ExperimentSpec`은 `station.py`에 있다. 고정 장르 목록은 미정이라 `music_taste`는 길이만 검사 |
 | 청취자 채팅의 데이터 블록 분리 | **구현됨** | [prompt_data.py](../apps/engine/src/onair_engine/prompt_data.py) `data_block()` — 사연·RSS·곡 정보·직전 멘트·persona 예시 (#38) |
-| 실험용 프리셋 | **부분 구현** | 비교용 persona 프리셋 3종([config/personas/](../apps/engine/config/personas/)). 실험 조건(선별 기준·W·결합 방식)을 고정하는 프리셋은 없음 |
+| 실험용 프리셋 | **부분 구현** | persona 프리셋 5종([config/personas/](../apps/engine/config/personas/)). 실험 조건(선별 기준·W·결합 방식)을 고정하는 프리셋은 없음 |
 | 품질 평가 도구 (7절) | **구현됨** | `python -m onair_engine.eval` ([eval/](../apps/engine/src/onair_engine/eval/)) — 자동 지표 + LLM-judge 캐릭터 이탈률. 사용법은 [엔진 README](../apps/engine/README.md) |
 
 ---
@@ -49,7 +49,7 @@
 
 ### 1.2 기존 코드와의 대응
 
-| 설계 | 현재 코드 | 권장 변경 |
+| 설계 | 재설계 전 코드 (2026-10) | 변경 |
 |---|---|---|
 | 표현 층 | `StationConfig.profile: StationProfile(dj_name, tone, concept, examples, forbidden, signature_phrases)` | 2.1절 스키마로 확장 — 기존 필드 이름(`dj_name`, 문자열 `tone`)은 유지하고 `style`·`music_taste`·`voice`·`persona_id`를 추가한다 (결정 2026-10-08) |
 | 표현 층 — 목소리 | `StationConfig.voice` (= `persona.voice`, #55) | 유지. `EngineSettings.tts_voice`는 로컬 실행용 기본값 |
@@ -235,7 +235,7 @@ class ExperimentSpec(BaseModel):
 - **안전** — `host_note`와 호스트가 고친 텍스트는 L0 검사를 거치고 데이터 블록으로만 프롬프트에 들어간다. LLM이 만든 초안은 L2 검사를 거친다.
 - **초안 생성 프롬프트의 출력** — 초안은 JSON으로 받아야 하므로, 대본용 출력 정리(`clean_script` — 기호·따옴표 제거)를 거치지 않는 원문 출력 모드가 LLM 어댑터에 필요하다 (구현 항목).
 - **목소리**는 호스트가 기본 보이스 목록에서 고르거나 초안의 보이스 설명으로 만든다(9.3절). 접착 요소(`GlueBank`)가 방송 시작 전에 그 목소리로 사전 렌더링되기 때문에 방 생성 시 확정돼야 한다.
-- **실험용 방**은 폼 대신 사전 정의 **프리셋**을 쓴다(8절). 현재 엔진의 비교용 프리셋 3종([config/personas/](../apps/engine/config/personas/))은 초안 생성 프롬프트의 예시로도 쓸 수 있다.
+- **실험용 방**은 폼 대신 사전 정의 **프리셋**을 쓴다(8절). 현재 엔진의 프리셋 5종([config/personas/](../apps/engine/config/personas/))은 초안 생성 프롬프트의 예시로도 쓸 수 있다.
 - **나중 과제** — 생성된 persona를 방송 전에 평가 도구(`python -m onair_engine.eval`)로 짧게 시험해 캐릭터 이탈을 미리 걸러낼 수 있다. MVP 범위 밖.
 
 ---
@@ -250,7 +250,7 @@ class ExperimentSpec(BaseModel):
 | 4 | 출력 형식 + 이번 세그먼트의 시간 예산 | 편성 관리자 / 코너 | 출력 형식은 `SPOKEN_RULES` — **있음**. 시간 예산은 코너 user 프롬프트의 "N문장 이내"로만 표현 — **부분** |
 | 5 | 부적합 요청이면 대본 대신 `REJECT` 출력 (안전 계층 L1) | 엔진 공통 | `L1_GUARD` — **있음** |
 | 6 | 기억 층 요약 | 기억 층 ([context-memory.md](context-memory.md)) | `GenerationPipeline._with_context`가 최근 대본 원문을 system 끝에 붙임 — **부분** (feat/#28) |
-| 7 | 이번 코너·단계가 요구하는 것 (+ `Thread` 화제 상태) | 코너 모듈 (`CornerRun`) | 각 코너의 `build_prompt()` user 프롬프트 — **있음**. 단계·`Thread`는 재설계 후 |
+| 7 | 이번 코너·단계가 요구하는 것 (+ `Thread` 화제 상태) | 코너 모듈 (`CornerRun`) | 각 코너의 `build_prompt()` user 프롬프트 — **있음**. 단계·`Thread`도 반영됨 |
 | 8 | 선별된 청취자 입력 (데이터 블록) | InputRouter·QuoteSelector | `data_block(STORY, …)` — **있음** (#38) |
 
 - **persona 블록(1~5)은 모든 코너에 동일하게 붙는다.** 코너마다 바뀌는 것은 7번뿐이다(6·8번은 방송 상황에 따라 바뀐다). 예외는 뉴스 형식 — 코너 제약(`subjectivity: none`)에 따라 입버릇·유머를 빼고 말투만 쓴다.
@@ -311,7 +311,7 @@ class ExperimentSpec(BaseModel):
 | ③ | 흐름 변경 — 화제 전환, 신청곡 재생, 투표 결과 반영 | 화제 전환, 주 소재(신청곡), 수집(투표) | `L_reflect` 종료 |
 | ④ | 회상 — 앞서 반영된 입력을 이후 멘트에서 다시 꺼냄 | `closing` 돌아보기 | 지연 지표 없음 — 도달 여부·시각만 기록 (F-30) |
 
-- **①은 더 이상 "접수 확인"이 아니다** (2026-10-12). 기존 설계는 ①을 채팅 본문 낭독으로 된 접수 확인으로 보고 `L_ack`로 쟀다. 요청별 방송 ack를 폐지하면서 ①은 "실제로 방송에서 언급됨"이 되었고, 접수 피드백은 UI(`L_ui`)로 옮겼다. 현재 코드의 ack([ack.py](../apps/engine/src/onair_engine/ack.py) `ACK_TEMPLATES`)는 접착 요소 사전 렌더(`GlueBank`)로 바뀐다 ([ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) 4.5절).
+- **①은 더 이상 "접수 확인"이 아니다** (2026-10-12). 기존 설계는 ①을 채팅 본문 낭독으로 된 접수 확인으로 보고 `L_ack`로 쟀다. 요청별 방송 ack를 폐지하면서 ①은 "실제로 방송에서 언급됨"이 되었고, 접수 피드백은 UI(`L_ui`)로 옮겼다. 요청별 ack 코드는 없애고 접착 요소 사전 렌더([glue.py](../apps/engine/src/onair_engine/glue.py) `GlueBank`)로 바꿨다 ([ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) 4.5절).
 - 인용은 보통 ①과 ②를 한 멘트에서 함께 달성한다("~라고 하신 분이 있네요" + 한 문장 반응).
 
 ---

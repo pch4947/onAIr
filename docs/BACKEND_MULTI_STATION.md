@@ -1,8 +1,7 @@
 # 다중 방송 (백엔드 설계)
 
-> 상태: **11월 7일 회의 결정 반영**. 남은 `[확인 필요]` 항목은 11절에 모았다.
-> 구현은 #157 3단계(계약 v2 전환) 이후에 시작한다. 같은 파일(`requests.py`, `consumer.py`,
-> `journal.py`, `stations.py`)을 크게 바꾸므로 동시에 진행하면 충돌이 많다.
+> 상태: **구현 완료** (9절의 7단계까지, 2026-11-15). 11월 7일 회의 결정을 반영했다. 남은 확인 항목은 11절에 모았다.
+> 본문의 "지금"은 설계할 때의 단일 방송 구조를 가리킨다.
 
 ## 1. 목표와 범위
 
@@ -15,7 +14,7 @@
 | 사용자당 제한 | 진행 중 방송 1개 |
 | 방송을 만들 수 있는 사람 | 일반 회원과 어드민 (#214). 데모 기간에는 게스트도 (`auth.GUESTS_CAN_BROADCAST`) |
 | 첫 화면 | 로그인. 닉네임으로 참가(게스트)와 어드민 핀 참가를 둔다 (#198, #214) |
-| 기존 API | 방송 ID가 없는 경로는 **기본 채널**로 동작하게 남겨 두고, 프론트가 방송별 경로로 옮기면 바로 지운다 |
+| 기존 API | 방송 ID가 없는 경로는 프론트가 방송별 경로로 옮긴 뒤 지웠다 (6.2절) |
 | 실행 구조 | 백엔드 프로세스 하나 안에서 방송별 런타임을 띄운다. 배포·systemd 구성은 그대로 |
 
 포함하지 않는 것: 방송별 프로세스 분리, 여러 서버로의 수평 확장, 방송 중 상한 변경,
@@ -25,7 +24,7 @@
 ([ENGINE_ARCHITECTURE.md](ENGINE_ARCHITECTURE.md) M3). 계약(`engine:{sid}:in`/`out`)이 방송별
 스트림이므로 **엔진 변경은 없다**. 다만 TTS 한도는 모든 채널이 함께 쓴다 (7.2절).
 
-## 2. 현재 구조에서 단일 방송에 묶인 곳
+## 2. 바꾸기 전 구조에서 단일 방송에 묶였던 곳
 
 | 위치 | 단일 방송 전제 |
 | --- | --- |
@@ -61,7 +60,7 @@
 
 ```
 app.state.stations_runtime: dict[station_id, StationRuntime]
-app.state.default_station_id: 첫 번째 채널 (기존 경로가 쓰는 방송)
+app.state.default_station_id: 첫 번째 채널 (기본 방송)
 
 StationRuntime
   settings      방송 ID가 바뀐 Settings 사본 (dataclasses.replace)
@@ -133,7 +132,7 @@ StationRuntime
 | `/api/stations/{sid}`, `.../stop`, `.../presence`, `.../tracks*`, `.../replays*`, `.../corner-skip`, `.../persona`, `.../format`, `.../decisions`, `/hls/{sid}/...` | 설정한 채널이면 받는다 (지금은 하나만) |
 | `/api/replays/bookmarked`, 북마크 추가·삭제, `DELETE /api/replays/{session_id}` | 세션 ID로 채널을 찾는다. 세션 ID→채널 색인 해시(`backend:replay-stations`)를 새로 둔다. 색인 전에 만든 세션은 채널마다 찾아보고, 어디에도 없으면 기본 채널을 쓴다. 북마크 목록은 채널별 북마크를 북마크 시각순으로 합친다 |
 | `/api/stations/{sid}/replays/mine` | 그대로 두고, 채널을 모은 `GET /api/replays/mine`을 추가 |
-| `/api/scheduler/tick` | 디버그용. 기본 채널만 |
+| `/api/scheduler/tick` | **지웠다 (2026-12-10)** — 초기 시제품의 편성 판단이라 쓰는 곳이 없었다 |
 
 ### 6.3 프론트엔드에 필요한 작업 (프론트 담당) — 완료 (#238)
 

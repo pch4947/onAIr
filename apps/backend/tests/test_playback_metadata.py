@@ -7,7 +7,7 @@ from unittest.mock import patch, AsyncMock
 
 from fastapi import Response
 
-from app.api import BroadcastState, stream_state
+from app.api import stream_state
 from app.config import Settings
 from app.streaming.hls import HlsPublisher
 from test_presence import station_request
@@ -28,7 +28,7 @@ class PlaybackMetadataTests(unittest.IsolatedAsyncioTestCase):
             publisher.current = dict(id='next', corner_type='briefing', kind='speech', duration_ms=9000)
             publisher.publish(second, 4, True)
             request = station_request(SimpleNamespace(
-                broadcast=BroadcastState(), settings=settings,
+                settings=settings,
                 redis=SimpleNamespace(get=AsyncMock(return_value=None))), hls=publisher,
                 requests=SimpleNamespace(metrics=AsyncMock(return_value={})),
                 presence=SimpleNamespace(count=AsyncMock(return_value=0)))
@@ -39,7 +39,6 @@ class PlaybackMetadataTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('audio_ref', result['stream']['currentSegment'])
             self.assertNotIn('request_ref', result['stream']['currentSegment'])
             self.assertIsNone((await stream_state(request, Response()))['stream']['currentSegment'])
-            self.assertIsNone(request.app.state.broadcast.stream['currentSegment'])
             publisher.current = None
             with patch('app.streaming.hls.time.monotonic', return_value=100):
                 for index in range(8):
