@@ -81,6 +81,8 @@ class CornerSpec(BaseModel):
     close: str | None = None
     resume: str | None = None  # 다시 들어올 때의 콜 (단계의 again: resume)
     hold: str | None = None  # 곡을 기다리는 동안 멘트가 떨어졌을 때 한 번 넣는 문구 (StepSpec.wait_sec)
+    # 반말 DJ가 쓰는 같은 문구 (#457). 위 문구는 존댓말이다 — 반말 DJ에게 존댓말 콜이 나갔다
+    casual: dict[Literal["call", "close", "resume", "hold"], str] = Field(default_factory=dict)
     # 진입 조건 — 항목 출처별 최소 개수. 못 채우면 fallback 코너로 가거나 이번 차례를 건너뛴다
     requires: dict[ItemSource, int] = Field(default_factory=dict)
     fallback: str | None = None
@@ -90,7 +92,16 @@ class CornerSpec(BaseModel):
     def mode(self, kind: InputKind) -> Mode:
         return self.contract.get(kind, Mode.DEFER)
 
-    def glue_text(self, which: str) -> str | None:
+    @model_validator(mode="after")
+    def _casual_matches(self) -> CornerSpec:
+        polite = {k for k in ("call", "close", "resume", "hold") if getattr(self, k)}
+        if set(self.casual) != polite:
+            raise ValueError(f"casual에는 존댓말 문구와 같은 것을 적는다: {sorted(polite)} ≠ {sorted(self.casual)}")
+        return self
+
+    def glue_text(self, which: str, casual: bool = False) -> str | None:
+        if casual and which in self.casual:
+            return self.casual[which]
         return {"call": self.call, "close": self.close, "resume": self.resume,
                 "hold": self.hold}.get(which)
 

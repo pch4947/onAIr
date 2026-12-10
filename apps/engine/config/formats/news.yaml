@@ -23,6 +23,7 @@ corners:
     title: 엔딩
     budget_sec: [20, 60]
     hold: 방송을 마칠 준비를 하고 있습니다. 잠시만 기다려 주십시오.
+    casual: {hold: "방송 마칠 준비를 하고 있어. 잠깐만 기다려 줘."}
     subjectivity: none
     steps:
       - kind: closing_farewell

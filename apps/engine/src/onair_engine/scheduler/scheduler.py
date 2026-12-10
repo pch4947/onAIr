@@ -1664,6 +1664,7 @@ class Scheduler:
             id=new_id("seg"), station_id=self.config.station_id, audio_ref=audio_ref,
             duration_ms=duration_ms, corner_type=corner, kind=WIRE_KIND,
             priority=50, reorderable=False,
+            text=self.glue.text(corner, planned.step.glue),  # 청취 화면 자막 (#457)
         )
         await self._complete(self._reserve(), sub, anchor=self._last_anchor)
 

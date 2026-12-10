@@ -3,9 +3,12 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from onair_engine.domain import StationProfile
+from onair_engine.eval.checks import level_violations
 from onair_engine.format.loader import load_format
+from onair_engine.format.spec import CornerSpec
 from onair_engine.glue import PRERENDER_CONCURRENCY, GlueBank
 
 PROFILE = StationProfile(dj_name="테스트", tone="차분한 존댓말", concept="테스트 방송")
@@ -70,6 +73,37 @@ def test_prerender_failure_propagates_and_stops_the_rest(tmp_path):
         asyncio.run(bank.prerender())
     assert len(tts.calls) < len(bank.texts())  # 남은 문구는 합성하지 않는다
     assert tts.running == 0
+
+
+CASUAL = StationProfile(dj_name="테스트", tone="편안하고 자연스러운 호흡의 반말. 농담은 드물게 한다.",
+                        concept="테스트 방송")
+
+
+@pytest.mark.parametrize("fmt", ["talk", "music", "news"])
+def test_phrases_follow_the_dj_speech_level(tmp_path, fmt):
+    # 반말 DJ에게 "문자 소개 시간이에요"가 나갔다 (#457)
+    def bank(profile):
+        return GlueBank(tts=FakeTts(), audio_root=tmp_path, station_id="st_test", profile=profile,
+                        fmt=load_format(fmt), safety=FakeSafety())
+    polite, casual = bank(PROFILE).texts(), bank(CASUAL).texts()
+    titles = " ".join(c.title for c in load_format(fmt).corners.values())  # "DJ 대 청취자!"의 '자'는 어미가 아니다
+    assert polite.keys() == casual.keys()
+    assert level_violations(" ".join(polite.values()), "polite", titles) == []
+    assert level_violations(" ".join(casual.values()), "casual", titles) == []
+    assert set(polite.values()).isdisjoint(casual.values())
+
+
+def test_casual_phrases_must_cover_every_polite_phrase():
+    with pytest.raises(ValidationError, match="casual"):
+        CornerSpec(title="문자 소개", steps=[{"kind": "glue", "glue": "call"}], call="{title} 시간이에요.")
+
+
+def test_prerendered_phrase_text_is_kept_for_captions(tmp_path):
+    bank = GlueBank(tts=FakeTts(), audio_root=tmp_path, station_id="st_test", profile=CASUAL,
+                    fmt=load_format("talk"), safety=FakeSafety())
+    assert bank.text("text_corner", "call") is None  # 합성 전
+    asyncio.run(bank.prerender())
+    assert bank.text("text_corner", "call") == "문자 소개 시간이야. 보내 준 이야기 읽어 볼게."
 
 
 def test_prerender_checks_safety_before_any_synthesis(tmp_path):
