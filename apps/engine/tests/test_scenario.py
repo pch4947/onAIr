@@ -587,7 +587,7 @@ def test_run_one_with_dummy_llm(tmp_path, monkeypatch):
                    {"type": "corner_entered", "control": "skip"}, {"type": "persona_switched", "control": "dj"},
                    {"type": "format_switched", "control": "back"}, {"type": "not_reflected", "input": "m"}],
     })
-    args = argparse.Namespace(llm="dummy", llm_model=None, llm_base_url=None, llm_reasoning_effort=None,
+    args = argparse.Namespace(llm="dummy", llm_model=None, llm_base_url=None, llm_reasoning_effort=None, llm_tasks=None,
                               minutes=None, persona=None, tts="sim", repeat=1, parallel=1, note="점검")
     variant = runner.Variant("fast", (("chat.flood_threshold", 5), ("sim.llm_latency_sec", 0.1)))
     report = asyncio.run(asyncio.wait_for(runner.run_one(spec, 0, tmp_path / "run-1", args, variant), timeout=120))

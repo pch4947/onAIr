@@ -226,9 +226,10 @@ class TopicPlan:
     def __init__(self, llm, topic: str, *, count: int, violates, forbidden: list[str] | None = None,
                  telemetry=None, max_tokens: int = 4000, bank=None, usage=None, station_id: str = "",
                  broadcast_id: str | None = None, fmt: str = "talk", persona: str = "", gist_level: int = 0,
-                 facts=None):
+                 facts=None, facts_llm=None):
         """bank는 이야깃거리 데이터셋(TalkBank), usage는 방송별 사용 기록(TopicUsage) — 없으면 쓰지 않는다.
-        facts는 특수한 주제의 사실 출처(TopicFacts, #451) — 없으면 쓰지 않는다.
+        facts는 특수한 주제의 사실 출처(TopicFacts, #451) — 없으면 쓰지 않는다. facts_llm은 사실을 모을 때
+        쓰는 LLM — 없으면 갈래를 짜는 LLM을 같이 쓴다.
 
         broadcast_id는 이 방송의 id — 사용 기록에서 "다른 방송"을 가린다. 스테이션 id는 고정 채널이라 방송이
         바뀌어도 같으므로 엔진이 방송마다 새로 만들어 준다. 없으면 station_id를 쓴다.
@@ -249,6 +250,7 @@ class TopicPlan:
         self._persona = persona
         self.gist_level = gist_level  # 설정 talk_gist — 0이면 하려는 말을 붙이지 않는다
         self._facts_source = facts
+        self._facts_llm = facts_llm
         self.facts: list[str] = []  # 이 방송의 갈래에 넣은 사실 문장 — 다시 짤 때도 같은 것을 준다
         self.recent = False  # 주제가 대상의 가장 최근 일을 묻는가 (사실 모으기가 정한다)
         self._vectors: dict = {}  # 갈래 제목 → 벡터 (usage.screen이 만든 것). 꺼낼 때 기록에 함께 남긴다
@@ -337,7 +339,8 @@ class TopicPlan:
         if self._facts_source is None:
             return []
         try:
-            result = await asyncio.wait_for(self._facts_source.gather(self._llm, self._topic, self._violates),
+            result = await asyncio.wait_for(self._facts_source.gather(self._facts_llm or self._llm, self._topic,
+                                                                      self._violates),
                                             FACTS_WAIT_SEC)
         except (LlmError, ValueError, OSError, TimeoutError) as exc:
             log.warning("특수한 주제의 사실을 모으지 못했다, 사실 없이 갈래를 짠다: %r", exc)

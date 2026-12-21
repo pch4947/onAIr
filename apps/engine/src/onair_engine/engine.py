@@ -37,7 +37,7 @@ from .inputs.topic_usage import DAYS as TOPIC_REUSE_DAYS
 from .inputs.topic_usage import TopicUsage
 from .personas import unsafe_fields
 from .pipeline.embed import make_embedder
-from .pipeline.llm import make_llm
+from .pipeline.llm_tasks import STATION_TASKS, LlmRouter
 from .pipeline.pipeline import GenerationPipeline
 from .pipeline.safety import SafetyChecker
 from .pipeline.tts import TtsClient, make_tts, voice_style
@@ -67,6 +67,10 @@ class EngineSettings:
     llm_model: str | None = None  # None이면 어댑터 기본 모델 (openai는 필수)
     llm_base_url: str | None = None  # openai 호환 서버 주소. None이면 OpenAI 본가
     llm_reasoning_effort: str | None = None  # openai 추론 모델의 추론량 (지연 조절)
+    # 작업별 LLM — {작업: {llm, model, base_url, reasoning_effort, api_key_env, timeout_sec}} (pipeline/llm_tasks.py).
+    # 적지 않은 작업은 위의 기본 LLM을 쓴다
+    llm_tasks: dict = field(default_factory=dict)
+    llm_trace: str = "off"  # LLM 호출 기록(llm_log) — off | usage(토큰·지연) | full(프롬프트·출력까지)
     tts: str = "dummy"
     tts_voice: str | None = None  # None이면 어댑터 기본 보이스
     tts_cache_dir: Path | None = None  # None이면 캐시 없이 매번 합성. 공유 오디오 루트 밖에 둔다
@@ -204,14 +208,15 @@ class StationEngine:
             tts_client = self._tts_client(config.voice, config.profile)
         except RuntimeError as exc:
             raise StationRejected("tts_unavailable", str(exc)) from exc
-        try:
-            llm = make_llm(settings.llm, model=settings.llm_model,
-                           base_url=settings.llm_base_url,
-                           reasoning_effort=settings.llm_reasoning_effort)
-        except RuntimeError as exc:
-            raise StationRejected("llm_unavailable", str(exc)) from exc
 
         self.telemetry = Telemetry(settings.sqlite_path, config.station_id)
+        try:
+            # 방송 도중에 쓰는 작업까지 지금 만든다 — 키·모델 누락을 시작할 때 드러낸다
+            router = LlmRouter.from_settings(settings, self.telemetry)
+            llms = self._llms = {task: router.client(task) for task in STATION_TASKS}
+        except RuntimeError as exc:
+            self.telemetry.close()
+            raise StationRejected("llm_unavailable", str(exc)) from exc
         self._talk_gist = settings.talk_gist
         self.telemetry.corner_titles = {"filler": "대체 멘트",
                                         **{name: spec.title for name, spec in fmt.corners.items()}}
@@ -225,7 +230,7 @@ class StationEngine:
         safety = SafetyChecker(settings.safety_rules_path)
         pipeline = GenerationPipeline(
             station_id=config.station_id, profile=config.profile,
-            llm=llm, tts=tts, safety=safety,
+            llm=llms["script"], tts=tts, safety=safety,
             telemetry=self.telemetry, audio_root=audio_root,
             recent_segments=config.recent_segments, hedge=settings.hedge,
         )
@@ -237,8 +242,8 @@ class StationEngine:
             inbox=MessageInbox(max_chars=chat_rules.message_max_chars, violates=safety.check_l2),
             stories=StoryPool(topic_words=keywords(self.topic), violates=safety.check_l2, judged=True),
         )
-        self.story_judge = StoryJudge(llm, self.topic, self.sources.stories, telemetry=self.telemetry)
-        self._llm = llm
+        self.story_judge = StoryJudge(llms["story_judge"], self.topic, self.sources.stories,
+                                      telemetry=self.telemetry)
         # 이 방송의 id — 방송별 사용 기록에서 "다른 방송"을 가린다. 스테이션 id는 고정 채널이라 쓸 수 없다 (#332)
         self._broadcast_id = new_id("bc")
         self._bank, self._usage = self._make_talk_sources()
@@ -247,10 +252,10 @@ class StationEngine:
         self.sources.votes.window_sec = settings.vote_window_sec
         self._dilemma_task: asyncio.Task | None = None  # 투표 고민 만들기 — 방송에 한 번
         # DJ 선곡 — 설정이 꺼져 있으면 고르지 않는다
-        self.song_picker = SongPicker(llm, config.profile, config.music_taste, self.topic,
+        self.song_picker = SongPicker(llms["song_picks"], config.profile, config.music_taste, self.topic,
                                       violates=safety.check_l2) if settings.emit_song_picks else None
         # 신청곡이 방의 장르·분위기에 어울리는지 — 백엔드가 음원을 받기 전에 REST로 묻는다 (계약 6.4절)
-        self.song_fit = SongFitJudge(llm, config.profile, config.music_taste, self.topic,
+        self.song_fit = SongFitJudge(llms["song_fit"], config.profile, config.music_taste, self.topic,
                                      violates=safety.check_l0, telemetry=self.telemetry)
         self._pick_task: asyncio.Task | None = None
         self._pending_pick: tuple[str, list[Pick], float] | None = None  # 답을 기다리는 제안 (id, 후보, 보낸 때)
@@ -272,7 +277,7 @@ class StationEngine:
             emit_corner_changed=settings.emit_corner_changed, topic_plan=self.topic_plan,
             contract_version=settings.contract_version,
             emit_corner_format=settings.emit_corner_format,
-            tone_judge=(ChatToneJudge(llm, self.topic, telemetry=self.telemetry)
+            tone_judge=(ChatToneJudge(llms["chat_tone"], self.topic, telemetry=self.telemetry)
                         if chat_rules.tone_judge else None),
         )
         self._contract_version = settings.contract_version
@@ -346,12 +351,12 @@ class StationEngine:
         if not (self.config.topic and talks):
             return None
         return TopicPlan(
-            self._llm, self.config.topic, count=angle_count(self.config.broadcast_minutes),
+            self._llms["topic_plan"], self.config.topic, count=angle_count(self.config.broadcast_minutes),
             violates=self._safety.check_l2, forbidden=self.config.profile.forbidden,
             telemetry=self.telemetry, bank=self._bank, usage=self._usage,
             station_id=self.config.station_id, broadcast_id=self._broadcast_id, fmt=fmt.format,
             persona=persona_text(self.config.profile.concept, self.config.profile.tone),
-            gist_level=self._talk_gist, facts=self._facts,
+            gist_level=self._talk_gist, facts=self._facts, facts_llm=self._llms["topic_facts"],
         )
 
     def _tts_client(self, voice: str | None, profile: StationProfile) -> TtsClient:
@@ -379,7 +384,7 @@ class StationEngine:
                 or not any(fmt.corner(name).requires.get("vote") for name in mains)):
             return
         self._dilemmas_planned = True
-        plan = DilemmaPlan(self._llm, self.topic, self._profile, count=_DILEMMA_COUNT,
+        plan = DilemmaPlan(self._llms["dilemmas"], self.topic, self._profile, count=_DILEMMA_COUNT,
                            violates=self._safety.check_l2, on_ready=self.sources.votes.add,
                            telemetry=self.telemetry)
         self._dilemma_task = asyncio.create_task(plan.run())
