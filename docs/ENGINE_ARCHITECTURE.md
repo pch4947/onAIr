@@ -324,7 +324,8 @@ HTTP API 방식(백엔드 FastAPI에 POST)도 가능하나, 백엔드→엔진 �
 ## 7. 계측 (실험 데이터의 원천)
 
 - 엔진 로컬 SQLite(`engine_metrics.sqlite`)에 기록. 주요 테이블 (전체 정의는 `telemetry.py`):
-  - `generation_log`: job id, corner_type, step, `input_refs`, 각 파이프라인 단계의 시작/종료 시각, 토큰 수, 결과(ok/reject/fail/quote_missing)
+  - `generation_log`: job id, corner_type, step, `input_refs`, 각 파이프라인 단계의 시작/종료 시각, 결과(ok/reject/fail/quote_missing)
+  - `llm_log`: LLM 호출 하나마다 작업, 모델, 토큰 수, 지연, 결과. `llm_trace: full`이면 프롬프트와 다듬기 전 출력까지(청취자 글 포함). 대본은 `job_id`로 `generation_log`와 잇는다
   - `input_log` : 입력 id, 종류, `requester_ref`, 상태 전이 시각 전부(RECEIVED~REFLECTED/EXPIRED/REJECTED), 도달한 반영 단계. **L_ui·L_reflect·`quote_age` 계산과 RQ-A의 (a)/(b)/(c) 집단 분류의 원천**
   - `selection_log` (신설, 기존 `decision_log`의 정책 결정 역할 대체): 선별 시점, 코너·단계, 선별 기준(실험 조건), 후보 입력별 점수, 선택·제외·만료 결과, 당시 `Thread.topic`·`keywords`. **고르지 않은 것도 기록한다** — (b) 집단이 왜 빠졌는지의 근거다
   - `corner_log` (신설): 코너 진입·종료 시각, 실제 소요, 단계 수, 건너뛴 이유. 클락 수치 보정과 Q-03(코너 전환) 지표의 원천
@@ -366,7 +367,7 @@ apps/engine/
 │   │   ├── song_picks · song_fit                 #   DJ 선곡, 신청곡 판정
 │   │   └── story_judge · dilemmas · votes        #   사연 관련도, 투표 코너
 │   ├── scheduler/scheduler.py   # 메인 루프: 버퍼 관리 + CornerRun 진행
-│   ├── pipeline/                # llm, tts, safety, normalize, repeats(되풀이 표현), embed, pipeline(단계 조립)
+│   ├── pipeline/                # llm, llm_tasks(작업별 모델·호출 기록), tts, safety, normalize, repeats(되풀이 표현), embed, pipeline(단계 조립)
 │   ├── glue.py                  # GlueBank — 코너 콜·마무리 사전 렌더
 │   ├── personas.py              # persona 초안 생성
 │   ├── sources/rss.py           # 뉴스 수집기

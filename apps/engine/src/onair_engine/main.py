@@ -17,9 +17,10 @@ from .inputs.talk_bank import shared_bank
 from .inputs.topic_usage import DAYS as TOPIC_REUSE_DAYS
 from .manager import EngineManager
 from .pipeline.embed import make_embedder
-from .pipeline.llm import make_llm
+from .pipeline.llm_tasks import PERSONA_DRAFTS, TRACE_LEVELS, LlmRouter, check_tasks
 from .pipeline.safety import SafetyChecker
 from .pipeline.tts import list_gemini_voices
+from .telemetry import Telemetry
 from .transport import RedisControlChannel
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,14 @@ def load_profile(spec: dict | str | Path) -> StationProfile:
         profile.energy = str(spec["style"]["energy"])  # persona 파일의 폼 선택지 — TTS 말투 지시에 쓴다 (#369)
         profile.humor = str(spec["style"].get("humor") or profile.humor)
     return profile
+
+
+def _trace_level(value: object) -> str:
+    """pipeline.llm_trace — YAML은 따옴표 없는 off를 false로 읽는다."""
+    level = "off" if value in (None, False) else str(value)
+    if level not in TRACE_LEVELS:
+        raise ValueError(f"pipeline.llm_trace: {value} (가능: {', '.join(TRACE_LEVELS)})")
+    return level
 
 
 def load_config(path: Path) -> tuple[StationConfig, EngineSettings]:
@@ -85,6 +94,8 @@ def load_config(path: Path) -> tuple[StationConfig, EngineSettings]:
         llm_model=pipe.get("llm_model"),
         llm_base_url=pipe.get("llm_base_url"),
         llm_reasoning_effort=pipe.get("llm_reasoning_effort"),
+        llm_tasks=check_tasks(pipe.get("llm_tasks")),
+        llm_trace=_trace_level(pipe.get("llm_trace")),
         emit_corner_changed=bool(pipe.get("emit_corner_changed", False)),
         emit_corner_format=bool(pipe.get("emit_corner_format", False)),
         emit_votes=bool(pipe.get("emit_votes", False)),
@@ -134,6 +145,8 @@ def add_llm_args(parser: argparse.ArgumentParser) -> None:
 def apply_llm_args(settings: EngineSettings, args: argparse.Namespace) -> None:
     if args.llm:
         settings.llm = args.llm
+        if args.llm == "dummy":  # 무료로 흐름만 보려는 실행이다 — 작업별 설정이 실제 LLM을 부르지 않게 한다
+            settings.llm_tasks = {}
     if args.llm_model:
         settings.llm_model = args.llm_model
     if args.llm_base_url:
@@ -157,11 +170,10 @@ async def _serve(manager: EngineManager, settings: EngineSettings, *, with_stati
     from .api import create_app, serve_api  # fastapi는 선택 의존성 — 쓸 때만 불러온다
     from .personas import PersonaDrafter
 
-    drafter = PersonaDrafter(
-        lambda: make_llm(settings.llm, model=settings.llm_model, base_url=settings.llm_base_url,
-                         reasoning_effort=settings.llm_reasoning_effort),
-        SafetyChecker(settings.safety_rules_path),
-    )
+    # 초안은 방송과 무관해 스테이션 id가 없다. 계측 DB는 기록을 켰을 때만 연다
+    telemetry = Telemetry(settings.sqlite_path, "") if settings.llm_trace != "off" else None
+    drafter = PersonaDrafter(lambda: LlmRouter.from_settings(settings, telemetry).client(PERSONA_DRAFTS),
+                             SafetyChecker(settings.safety_rules_path))
     if settings.transport_token is None:
         logger.warning("ONAIR_ENGINE_TOKEN이 없어 엔진 REST를 인증 없이 엽니다 (루프백 전용)")
     app = create_app(manager, drafter, settings, settings.transport_token)
@@ -180,6 +192,8 @@ async def _serve(manager: EngineManager, settings: EngineSettings, *, with_stati
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if telemetry is not None:
+            telemetry.close()
 
 
 def cli(argv: list[str] | None = None) -> None:

@@ -9,12 +9,15 @@ GoogleTtsClient와 같이 표준 라이브러리 REST만 쓰고, 블로킹 urlop
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import random
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -38,6 +41,41 @@ class LlmClient(Protocol):
     async def complete(self, prompt: Prompt, *, max_tokens: int) -> str:
         """원문 그대로 — JSON 등 구조화 출력용. 거부·잘림은 LlmError로 올린다."""
         ...
+
+
+@dataclass
+class LlmCall:
+    """호출 하나에서 어댑터가 본 것 — 다듬기 전 원문과 제공자가 센 토큰. 기록(pipeline/llm_tasks.py)이 읽는다."""
+
+    output: str | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None  # 추론 토큰을 포함한다
+    tokens_reasoning: int | None = None
+    tokens_cached: int | None = None  # tokens_in 가운데 제공자 캐시에서 읽은 것
+    truncated: bool = False
+    refused: bool = False
+
+
+# 지금 기록 중인 호출. 호출마다 값이 따로라(태스크별 문맥) 동시에 도는 호출끼리 섞이지 않는다
+_recording: ContextVar[LlmCall | None] = ContextVar("llm_recording", default=None)
+
+
+@contextlib.contextmanager
+def recording() -> Iterator[LlmCall]:
+    """이 안에서 부른 어댑터가 본 것을 받는다."""
+    call = LlmCall()
+    token = _recording.set(call)
+    try:
+        yield call
+    finally:
+        _recording.reset(token)
+
+
+def _note(**seen) -> None:
+    """어댑터가 본 것을 남긴다. 기록 중이 아니면 아무 일도 하지 않는다."""
+    if (call := _recording.get()) is not None:
+        for name, value in seen.items():
+            setattr(call, name, value)
 
 
 @dataclass
@@ -406,11 +444,15 @@ class ClaudeLlmClient:
         headers = {"x-api-key": self._api_key, "anthropic-version": self.API_VERSION}
         data = await asyncio.to_thread(
             _post_json, self._endpoint, body, headers, self._timeout, "claude")
+        used = data.get("usage") or {}
+        _note(tokens_in=used.get("input_tokens"), tokens_out=used.get("output_tokens"),
+              tokens_cached=used.get("cache_read_input_tokens"))
         try:
             text = "".join(b["text"] for b in data["content"] if b.get("type") == "text")
         except (KeyError, TypeError) as exc:
             raise LlmError(f"claude 응답 형식 오류: {str(data)[:200]}") from exc
         stop = data.get("stop_reason")
+        _note(output=text, truncated=stop == "max_tokens", refused=stop == "refusal")
         return _Reply(text, truncated=stop == "max_tokens", refused=stop == "refusal")
 
 
@@ -458,8 +500,13 @@ class GeminiLlmClient:
         used = data.get("usageMetadata") or {}
         self.usage["in"] += used.get("promptTokenCount") or 0
         self.usage["out"] += (used.get("candidatesTokenCount") or 0) + (used.get("thoughtsTokenCount") or 0)
+        _note(tokens_in=used.get("promptTokenCount"), tokens_reasoning=used.get("thoughtsTokenCount"),
+              tokens_out=((used.get("candidatesTokenCount") or 0) + (used.get("thoughtsTokenCount") or 0)
+                          if used else None),
+              tokens_cached=used.get("cachedContentTokenCount"))
         # 입력이 제공자 안전 필터에 막히면 후보가 없다 — L1 REJECT와 같게 다룬다
         if (data.get("promptFeedback") or {}).get("blockReason"):
+            _note(output="", refused=True)
             return _Reply("", truncated=False, refused=True)
         try:
             cand = data["candidates"][0]
@@ -468,8 +515,10 @@ class GeminiLlmClient:
         reason = cand.get("finishReason")
         parts = (cand.get("content") or {}).get("parts") or []
         text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-        return _Reply(text, truncated=reason == "MAX_TOKENS",
-                      refused=reason in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"))
+        reply = _Reply(text, truncated=reason == "MAX_TOKENS",
+                       refused=reason in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"))
+        _note(output=text, truncated=reply.truncated, refused=reply.refused)
+        return reply
 
 
 OPENAI_MAX_TOKENS = 1000
@@ -498,7 +547,8 @@ class OpenAiLlmClient:
         if not model:  # 방송 도중이 아니라 기동 시점에 실패시킨다
             raise RuntimeError("openai LLM은 모델 ID가 필요합니다 (--llm-model 또는 pipeline.llm_model)")
         self._official = base_url.rstrip("/") == DEFAULT_OPENAI_BASE_URL
-        api_key = api_key or os.environ.get("OPENAI_API_KEY")
+        if api_key is None:  # ""는 키 없이 부르라는 뜻이다 — 작업별로 붙인 다른 서버 (llm_tasks.LlmSpec)
+            api_key = os.environ.get("OPENAI_API_KEY")
         if self._official:
             api_key = _require_key(api_key, "OPENAI_API_KEY", "openai")
         self._api_key = api_key  # 호환 서버(Ollama 등)는 키 없이도 된다
@@ -533,6 +583,10 @@ class OpenAiLlmClient:
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         data = await asyncio.to_thread(
             _post_json, self._endpoint, body, headers, self._timeout, "openai")
+        used = data.get("usage") or {}  # 호환 서버는 usage나 *_details를 빼기도 한다
+        _note(tokens_in=used.get("prompt_tokens"), tokens_out=used.get("completion_tokens"),
+              tokens_reasoning=(used.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+              tokens_cached=(used.get("prompt_tokens_details") or {}).get("cached_tokens"))
         try:
             choice = data["choices"][0]
             message = choice["message"]
@@ -540,8 +594,10 @@ class OpenAiLlmClient:
             raise LlmError(f"openai 응답 형식 오류: {str(data)[:200]}") from exc
         reason = choice.get("finish_reason")
         if reason == "content_filter" or message.get("refusal"):
+            _note(output=message.get("refusal") or message.get("content") or "", refused=True)
             return _Reply("", truncated=False, refused=True)
         text = message.get("content") or ""
+        _note(output=text, truncated=reason == "length")
         if reason == "length" and not text.strip():
             raise LlmError("출력 한도를 추론 토큰이 다 썼습니다 — "
                            "reasoning_effort를 낮추거나 max_tokens를 늘리세요")
@@ -549,15 +605,17 @@ class OpenAiLlmClient:
 
 
 def make_llm(kind: str, *, model: str | None = None, base_url: str | None = None,
-             reasoning_effort: str | None = None, timeout: float = 20.0) -> LlmClient:
-    """timeout은 호출 하나의 상한 — 긴 구조화 출력을 받는 도구(onair-bank)만 늘린다."""
+             reasoning_effort: str | None = None, timeout: float = 20.0,
+             api_key: str | None = None) -> LlmClient:
+    """timeout은 호출 하나의 상한 — 긴 구조화 출력을 받는 도구(onair-bank)만 늘린다.
+    api_key가 None이면 제공자의 기본 환경변수에서 읽는다."""
     if kind == "dummy":
         return DummyLlmClient()
     if kind == "claude":
-        return ClaudeLlmClient(model or DEFAULT_CLAUDE_MODEL, timeout=timeout)
+        return ClaudeLlmClient(model or DEFAULT_CLAUDE_MODEL, api_key=api_key, timeout=timeout)
     if kind == "gemini":
-        return GeminiLlmClient(model or DEFAULT_GEMINI_MODEL, timeout=timeout)
+        return GeminiLlmClient(model or DEFAULT_GEMINI_MODEL, api_key=api_key, timeout=timeout)
     if kind == "openai":
-        return OpenAiLlmClient(model, base_url=base_url or DEFAULT_OPENAI_BASE_URL,
+        return OpenAiLlmClient(model, base_url=base_url or DEFAULT_OPENAI_BASE_URL, api_key=api_key,
                                reasoning_effort=reasoning_effort, timeout=timeout)
     raise ValueError(f"unknown llm adapter: {kind}")

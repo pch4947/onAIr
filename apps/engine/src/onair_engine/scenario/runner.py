@@ -41,6 +41,7 @@ from ..engine import EngineSettings, StationEngine
 from ..inputs.rules import ChatRules
 from ..main import add_llm_args, apply_llm_args, load_env, load_profile
 from ..pipeline.llm import make_llm
+from ..pipeline.llm_tasks import check_tasks
 from ..pipeline.tts import DEFAULT_GEMINI_VOICE
 from ..report import render, station_report
 from ..sources.rss import load_news_feeds
@@ -220,6 +221,9 @@ def _settings(args: argparse.Namespace, run_dir: Path) -> EngineSettings:
         emit_song_picks=True,
         talk_bank_cache=ENGINE_ROOT / "var" / "talk_bank.sqlite",  # 회차끼리 벡터 캐시를 나눠 쓴다
         topic_facts_contact="https://onair-radio.live",  # 위키백과 User-Agent 연락처 — station.example.yaml과 같다
+        llm_tasks=args.llm_tasks or {},
+        # 입력이 모두 시나리오의 글이라 프롬프트까지 남긴다. 더미의 고정 대본은 남길 것이 없다
+        llm_trace="off" if args.llm == "dummy" else "full",
     )
     apply_llm_args(settings, args)
     return settings
@@ -726,7 +730,16 @@ def _write_run(run_dir: Path, spec: ScenarioSpec, index: int, seed: int, args: a
 
 def _llm_meta(args: argparse.Namespace) -> dict:
     kind = args.llm or "openai"
-    return {"kind": kind, "model": None if kind == "dummy" else args.llm_model or "gpt-6-luna"}
+    meta = {"kind": kind, "model": None if kind == "dummy" else args.llm_model or "gpt-6-luna"}
+    return {**meta, "tasks": args.llm_tasks} if args.llm_tasks else meta
+
+
+def _llm_tasks_file(path: str) -> dict:
+    """--llm-tasks 파일 — station.example.yaml의 pipeline.llm_tasks와 같은 꼴."""
+    try:
+        return check_tasks(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
+        raise argparse.ArgumentTypeError(f"{path}: {exc}") from exc
 
 
 # 지표 정의는 metrics.py에 있다 — 비교(compare.py)와 장부가 같은 목록을 쓴다
@@ -866,7 +879,11 @@ def cli(argv: list[str] | None = None) -> int:
                       help="여러 값을 함께 바꾼 변형 (반복 지정)")
     parser.add_argument("--note", default=None, help="이 실행의 목적 — session.json과 장부(ledger.jsonl)에 남는다")
     add_llm_args(parser)
+    parser.add_argument("--llm-tasks", type=_llm_tasks_file, default=None, metavar="FILE",
+                        help="작업별 LLM (YAML) — 한 작업만 다른 모델로 바꿔 돌린다. 꼴은 pipeline.llm_tasks와 같다")
     args = parser.parse_args(argv)
+    if args.llm_tasks and args.llm == "dummy":
+        parser.error("--llm-tasks는 --llm dummy와 함께 쓸 수 없습니다")
     sys.stdout.reconfigure(encoding="utf-8")
     load_env()
     specs = [load_scenario(p) for p in args.scenarios]

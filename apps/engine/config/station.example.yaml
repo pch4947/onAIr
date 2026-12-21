@@ -21,6 +21,16 @@ pipeline:
                                 # gemini 기본값: gemini-2.5-flash. openai는 필수
   # llm_base_url: https://dashscope-intl.aliyuncs.com/compatible-mode/v1  # openai 호환 서버
   # llm_reasoning_effort: low    # openai 추론 모델의 추론량 — 낮을수록 빠르다
+  # llm_tasks:                 # 작업별 LLM — 적은 작업만 다른 모델로 바꾼다. 지우면 되돌아간다 (pipeline/llm_tasks.py).
+  #   story_judge:             # script(DJ 대본 전부) | topic_plan | topic_facts | dilemmas | chat_tone | story_judge
+  #                            # | song_fit | song_picks | persona_drafts
+  #     model: qwen3:8b        # 이것만 적으면 제공자·서버는 위의 기본 LLM 그대로다
+  #     base_url: http://localhost:11434/v1  # openai 호환 서버. 기본 LLM의 OPENAI_API_KEY는 보내지 않는다
+  #     api_key_env: LOCAL_LLM_KEY           # 그 서버의 키가 든 환경변수 이름. 키가 필요 없으면 뺀다
+  #     timeout_sec: 20        # 호출 하나의 상한. 그 밖에 llm(제공자), reasoning_effort
+  llm_trace: full             # LLM 호출 기록 (계측 DB의 llm_log) — off | usage(작업·모델·토큰·지연·결과)
+                              # | full(프롬프트와 원문 출력까지). full에는 청취자의 글과 닉네임이 들어간다 —
+                              # labels 열의 데이터 블록 이름으로 가려낸다. 화면이나 밖으로는 나가지 않는다
   emit_corner_changed: true   # corner.changed 발행 — 청취 화면의 "지금 · 코너" 안내에 쓰인다 (계약 10.7절).
                               # VM의 엔진 서비스가 이 파일을 읽는다. PR #189 이전 백엔드와는 켜지 않는다 (이벤트가 격리됨)
   emit_votes: false           # DJ 대 청취자 코너의 투표(vote.open)를 연다 (#279, 계약 10.8절).

@@ -32,6 +32,7 @@ from ..domain import (
 from ..prompt_data import RECENT, WORN, data_block
 from ..telemetry import Telemetry
 from .llm import REJECT, VOCAL_TAGS, DummyLlmClient, LlmClient, LlmError, strip_vocal
+from .llm_tasks import llm_job
 from .repeats import WornPhrases, has_phrase
 from .safety import SafetyChecker, Subjective, split_sentences
 from .tts import TtsClient, TtsQuotaError, trim_trailing_silence
@@ -248,7 +249,8 @@ class GenerationPipeline:
         if job.block is not None and job.part > 0:
             return await self._run_part(job)
         try:
-            written = await self._write_in_turn(job)
+            with llm_job(job.job_id, job.step):
+                written = await self._write_in_turn(job)
         finally:
             if job.block is not None:  # 어떻게 끝났든 나머지 문단 작업이 기다리지 않게 한다
                 job.block.fail()

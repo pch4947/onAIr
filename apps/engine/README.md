@@ -294,6 +294,19 @@ onair-engine --llm openai --llm-base-url http://localhost:11434/v1 --llm-model q
 ```
 
 - 추론 모델은 출력 한도를 추론 토큰에 먼저 씁니다. 지연이 길거나 빈 응답 오류가 나면 `--llm-reasoning-effort low`(설정 파일은 `pipeline.llm_reasoning_effort`)로 줄입니다.
+- **작업별 모델** (`pipeline.llm_tasks`, `pipeline/llm_tasks.py`): 한 작업만 다른 모델이나 서버로 바꿉니다. 적지 않은 작업은 기본 LLM을 쓰고, 지우면 되돌아갑니다. 작업 이름과 쓸 수 있는 설정은 `config/station.example.yaml`에 있습니다.
+  - 모르는 작업·설정 이름과 빠진 키는 시작할 때 실패합니다. 바꾼 모델이 방송 중에 실패하면 기본 LLM으로 넘어가지 않고, 그 작업이 원래 하던 실패 처리(대본은 재시도 뒤 대체 멘트, 판정은 통과)를 따릅니다
+  - `base_url`을 적은 작업에는 `OPENAI_API_KEY`를 보내지 않습니다. 그 서버의 키는 `.env`에 따로 넣고 `api_key_env`에 변수 이름을 적습니다
+  - `--llm dummy`로 실행하면 무시합니다. `onair-eval`과 `onair-bank`도 쓰지 않습니다(`--llm-model`로 고릅니다)
+- **호출 기록** (`pipeline.llm_trace`): LLM 호출마다 계측 DB의 `llm_log`에 한 줄을 남깁니다. `usage`는 작업·모델·토큰·지연·결과, `full`은 프롬프트와 다듬기 전 출력까지입니다. 코드 기본값은 `off`, `station.example.yaml`은 `full`입니다.
+  - `result`: `ok`, `truncated`(한도에서 잘림), `refused`(제공자 필터·REJECT), `error`, `cancelled`(시간 초과, 먼저 끝난 예비 호출 — 나간 요청의 비용은 듭니다). JSON 해석이나 인용 검사처럼 호출 뒤에 실패한 것은 `ok`입니다
+  - `job_id`로 `generation_log`·`quote_log`와 잇고, `step`으로 멘트 종류를 가릅니다
+  - `full`에는 청취자의 글과 닉네임이 들어갑니다. `labels`(프롬프트에 든 데이터 블록 이름)로 가려냅니다. `직전 멘트`에도 DJ가 인용한 청취자 글이 있을 수 있습니다
+
+  ```sql
+  SELECT task, model, count(*), sum(tokens_in), sum(tokens_out), round(avg(latency_sec), 2), sum(result != 'ok')
+  FROM llm_log GROUP BY task, model;
+  ```
 - 쓸 수 있는 모델 ID는 제공자마다 다르고 자주 바뀝니다. 호환 서버는 `GET {base_url}/models`로 목록을 확인할 수 있습니다.
 - LLM API 연동 테스트 (2026-10-05): `openai` 어댑터로 코너 4종과 데모 요청 2건을 실제 LLM으로 생성해 Google TTS까지 확인했다.
 
@@ -442,6 +455,7 @@ python -m onair_engine.scenario config/scenarios/sparse.yaml config/scenarios/fl
     - 페르소나 전환: 버튼마다 버린 멘트 수, 이전 DJ의 목소리로 그대로 나간 분량, 새 DJ 첫 멘트의 제출·재생·청취까지 걸린 시간, 엔진이 받아들였는지 (`report.json`의 `sim.persona_switches`)
     - 형식 전환: 버튼마다 새 형식의 첫 코너, 버린 멘트 수, 이전 형식으로 그대로 나간 분량, 첫 멘트의 제출·재생·청취까지 걸린 시간 (`report.json`의 `sim.format_switches`)
     - 투표: 투표마다 알린 시각, 창을 연·닫은 시각, 고민, 표 수, 그리고 결과까지 공개한 라운드 수와 점수 (`report.json`의 `sim.votes`, `sim.vote_rounds`, `sim.vote_score`)
+  - `run-N/metrics.sqlite`: 계측 DB. 실제 LLM이면 `llm_log`에 프롬프트와 출력까지 남습니다. 한 작업만 다른 모델로 돌리려면 `--llm-tasks <YAML 파일>`을 줍니다(꼴은 `pipeline.llm_tasks`와 같고, `run.json`에 남습니다)
   - `run-N/run.json`: 재현 정보 — 시나리오(덮어쓴 흉내 값 포함), seed, git 커밋과 커밋하지 않은 변경 여부, 변형과 덮어쓴 설정, LLM. 규칙을 덮어썼으면 그 회차가 쓴 `chat_rules.yaml`도 같이 남습니다
   - `summary.md`: 회차별 핵심 지표, 기대 결과 통과 회차
   - `issues.csv`: 빈 문제 기록표

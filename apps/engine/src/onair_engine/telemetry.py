@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS event_log (
 CREATE TABLE IF NOT EXISTS subjective_log (
     job_id TEXT, station_id TEXT, at REAL, corner_type TEXT, step TEXT, rule TEXT, matched TEXT, sentence TEXT
 );
+CREATE TABLE IF NOT EXISTS llm_log (
+    station_id TEXT, at REAL, task TEXT, method TEXT, job_id TEXT, step TEXT,
+    llm TEXT, model TEXT, base_url TEXT, result TEXT, error TEXT, latency_sec REAL,
+    tokens_in INTEGER, tokens_out INTEGER, tokens_reasoning INTEGER, tokens_cached INTEGER,
+    labels TEXT, system TEXT, user TEXT, output TEXT
+);
 """
 
 # 이벤트 요약 문구 — 엔진 패널에 그대로 보인다 (계약 6.1절 events)
@@ -237,6 +243,13 @@ class Telemetry:
             title = self.corner_titles.get(corner_type, corner_type)
             self._event("generation", f"생성 · {title} · " + " · ".join(parts),
                         job_id=job_id, corner_type=corner_type, request_ref=request_ref, stages=stages)
+        self._db.commit()
+
+    def log_llm(self, **call) -> None:
+        """LLM 호출 하나 — 열은 llm_log와 같다 (pipeline/llm_tasks.py). 화면에는 보이지 않는다."""
+        row = {"station_id": self.station_id, **call}
+        self._db.execute(f"INSERT INTO llm_log ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                         tuple(row.values()))
         self._db.commit()
 
     def log_quote(self, *, job_id: str, corner_type: str, step: str, request_ref: str | None,
